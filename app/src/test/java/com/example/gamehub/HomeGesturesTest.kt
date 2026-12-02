@@ -1,0 +1,62 @@
+package com.example.gamehub
+
+import android.content.Context
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w411dp-h891dp", sdk = [34])
+class HomeGesturesTest {
+    @get:Rule val rule = createComposeRule()
+    private val ctx: Context = ApplicationProvider.getApplicationContext()
+    private lateinit var store: Store
+    private val labels = listOf("Alpha", "Bravo", "Charlie", "Delta", "Echo")
+
+    @Before fun setUp() {
+        ctx.getSharedPreferences("apps", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("order", Context.MODE_PRIVATE).edit().clear().commit()
+        store = Store(ctx)
+        labels.forEach { store.save(AppConfig("pkg.${it.lowercase()}", it)) }
+        rule.setContent { GameHubTheme { HomeScreen(store, pollShizuku = false) } }
+        rule.waitForIdle()
+    }
+
+    @Test fun tapLaunchesApp() {
+        rule.onNodeWithText("Bravo").performTouchInput { click() }
+        // Pas d'appli réelle dans Robolectric : le lancement échoue et affiche ce message.
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Impossible de lancer Bravo").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun longPressOpensSettings() {
+        rule.onNodeWithText("Charlie").performTouchInput { longClick() }
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Garder ma musique").fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText("Impossible de lancer Charlie").assertCountEquals(0)
+    }
+
+    @Test fun longPressDragReorders() {
+        val from = rule.onNodeWithText("Alpha").fetchSemanticsNode().boundsInRoot.center
+        val to = rule.onNodeWithText("Delta").fetchSemanticsNode().boundsInRoot.center
+        rule.onNodeWithText("Alpha").performTouchInput {
+            down(center)
+            advanceEventTime(800)
+            val steps = 20
+            repeat(steps) { moveBy(Offset((to.x - from.x) / steps, (to.y - from.y) / steps)) }
+            advanceEventTime(200)
+            up()
+        }
+        rule.waitForIdle()
+        val order = Store(ctx).load().map { it.label }
+        assertEquals(listOf("Bravo", "Charlie", "Delta", "Alpha", "Echo"), order)
+        rule.onAllNodesWithText("Garder ma musique").assertCountEquals(0)
+        rule.onAllNodesWithText("Impossible de lancer Alpha").assertCountEquals(0)
+    }
+}

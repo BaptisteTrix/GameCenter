@@ -10,7 +10,6 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -33,7 +32,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toOffset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -50,12 +52,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun LazyGridItemInfo.hit(p: Offset) =
-    p.x >= offset.x && p.x < offset.x + size.width && p.y >= offset.y && p.y < offset.y + size.height
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(store: Store) {
+fun HomeScreen(store: Store, pollShizuku: Boolean = true) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -70,6 +70,11 @@ fun HomeScreen(store: Store) {
     val gridState = rememberLazyGridState()
     var dragKey by remember { mutableStateOf<String?>(null) }
     var pressedKey by remember { mutableStateOf<String?>(null) }
+    // Position réelle de chaque icône à l'écran (coordonnées racine), mesurée au placement.
+    val bounds = remember { mutableStateMapOf<String, Rect>() }
+    var gridOrigin by remember { mutableStateOf(Offset.Zero) }
+    fun appAt(rootPoint: Offset): String? =
+        bounds.entries.firstOrNull { (k, r) -> k != dragKey && r.contains(rootPoint) }?.key
     var dragStart by remember { mutableStateOf(Offset.Zero) }
     var dragDelta by remember { mutableStateOf(Offset.Zero) }
     var autoScroll by remember { mutableFloatStateOf(0f) }
@@ -77,7 +82,7 @@ fun HomeScreen(store: Store) {
 
     // Suivi de l'état de Shizuku (démarrage / autorisation).
     LaunchedEffect(Unit) {
-        while (true) { shizuku = Shell.state(); delay(2000) }
+        while (pollShizuku) { shizuku = Shell.state(); delay(2000) }
     }
     // Défilement automatique quand on glisse une icône vers le haut ou le bas.
     LaunchedEffect(dragKey) {
@@ -131,14 +136,14 @@ fun HomeScreen(store: Store) {
                 bottom = pad.calculateBottomPadding() + 96.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.pointerInput(Unit) {
+            modifier = Modifier
+                .onGloballyPositioned { gridOrigin = it.positionInRoot() }
+                .pointerInput(Unit) {
                 // Tout est géré ici, en passe Initial (avant le défilement de la grille) :
                 // toucher = jouer, appui long = réglages, appui long + glisser = déplacer.
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.hit(down.position) }
-                        ?: return@awaitEachGesture
-                    val key = hit.key as? String ?: return@awaitEachGesture
+                    val key = appAt(gridOrigin + down.position) ?: return@awaitEachGesture
                     if (!isApp(key)) return@awaitEachGesture
 
                     pressedKey = key
@@ -163,7 +168,7 @@ fun HomeScreen(store: Store) {
                     // Appui long atteint.
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     dragKey = key
-                    dragStart = (gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: hit).offset.toOffset()
+                    dragStart = bounds[key]?.topLeft ?: return@awaitEachGesture
                     dragDelta = Offset.Zero
                     var moved = false
                     val slop = 12.dp.toPx()
@@ -182,13 +187,12 @@ fun HomeScreen(store: Store) {
                             else -> 0f
                         }
                         if (!moved) continue
-                        val items = gridState.layoutInfo.visibleItemsInfo
-                        val cur = items.firstOrNull { it.key == key } ?: continue
-                        val center = dragStart + dragDelta + Offset(cur.size.width / 2f, cur.size.height / 2f)
-                        val target = items.firstOrNull { it.key != key && isApp(it.key) && it.hit(center) } ?: continue
+                        val cur = bounds[key] ?: continue
+                        val center = dragStart + dragDelta + Offset(cur.width / 2f, cur.height / 2f)
+                        val target = appAt(center) ?: continue
                         val list = apps.toMutableList()
                         val from = list.indexOfFirst { it.pkg == key }
-                        val to = list.indexOfFirst { it.pkg == target.key }
+                        val to = list.indexOfFirst { it.pkg == target }
                         if (from >= 0 && to >= 0) { list.add(to, list.removeAt(from)); apps = list }
                     }
 
@@ -231,14 +235,18 @@ fun HomeScreen(store: Store) {
             }
             items(shown, key = { it.pkg }) { c ->
                 val dragging = dragKey == c.pkg
+                DisposableEffect(c.pkg) { onDispose { bounds.remove(c.pkg) } }
+                val measure = Modifier.onGloballyPositioned {
+                    bounds[c.pkg] = Rect(it.positionInRoot(), it.size.toSize())
+                }
                 LauncherIcon(
                     c,
                     pressed = pressedKey == c.pkg,
                     modifier = if (dragging) Modifier
                         .zIndex(1f)
+                        .then(measure)
                         .graphicsLayer {
-                            val base = gridState.layoutInfo.visibleItemsInfo
-                                .firstOrNull { it.key == c.pkg }?.offset?.toOffset() ?: dragStart
+                            val base = bounds[c.pkg]?.topLeft ?: dragStart
                             val t = dragStart + dragDelta - base
                             translationX = t.x
                             translationY = t.y
@@ -246,7 +254,7 @@ fun HomeScreen(store: Store) {
                             scaleY = 1.15f
                             alpha = 0.9f
                         }
-                    else Modifier.animateItem(),
+                    else Modifier.animateItem().then(measure),
                 )
             }
         }
