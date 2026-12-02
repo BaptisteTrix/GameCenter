@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -89,6 +90,9 @@ fun HomeScreen(
     var editing by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     var showShizuku by remember { mutableStateOf(false) }
+    var secureOpen by remember { mutableStateOf(false) }
+    var secureStatus by remember { mutableStateOf<String?>(null) }
+    var secureRunning by remember { mutableStateOf(false) }
     var linkEdit by remember { mutableStateOf<LinkDraft?>(null) }
     LaunchedEffect(sharedLink) {
         if (sharedLink != null) { linkEdit = sharedLink; onSharedConsumed() }
@@ -134,6 +138,59 @@ fun HomeScreen(
     }
     fun isApp(key: Any): Boolean = key is String && apps.any { it.pkg == key }
 
+    fun runSecure() {
+        if (secureRunning) return
+        secureRunning = true
+        scope.launch {
+            try {
+                // 1. Autorisation unique (nécessite Shizuku une première fois).
+                if (!DevMode.hasPermission(ctx)) {
+                    if (Shell.available()) withContext(Dispatchers.IO) { DevMode.grantPermission(ctx) }
+                    if (!DevMode.hasPermission(ctx)) {
+                        secureStatus = "Configuration unique : démarre Shizuku, autorise GameHub, puis relance."
+                        return@launch
+                    }
+                }
+                // 2. Options développeur ON, puis attente de Shizuku.
+                if (!Shell.available()) {
+                    secureStatus = "Activation des options développeur…"
+                    DevMode.set(ctx, true)
+                    delay(1500)
+                    if (Shell.state() == ShizukuState.NO_PERMISSION) {
+                        try { Shizuku.requestPermission(1) } catch (_: Throwable) {}
+                    } else if (Shell.state() == ShizukuState.NOT_RUNNING) {
+                        secureStatus = "Ouvre Shizuku et appuie sur Start (j'attends jusqu'à 90 s)…"
+                        Controller.open(ctx, "moe.shizuku.privileged.api")
+                    }
+                    var waited = 0
+                    while (!Shell.available() && waited < 90) { delay(1000); waited++ }
+                    if (!Shell.available()) {
+                        secureStatus = "Shizuku n'a pas démarré. Les options développeur sont restées activées : " +
+                            "réessaie, ou coupe-les à la main."
+                        return@launch
+                    }
+                    // Revient sur GameHub.
+                    ctx.startActivity(
+                        android.content.Intent(ctx, MainActivity::class.java)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    )
+                }
+                // 3. Application de tous les réglages.
+                secureStatus = "Application des réglages (${apps.size})…"
+                withContext(Dispatchers.IO) { apps.forEach { Controller.apply(it) } }
+                // 4. Options développeur OFF.
+                secureStatus = "Désactivation des options développeur…"
+                delay(500)
+                DevMode.set(ctx, false)
+                secureStatus = "Terminé ✓ Réglages appliqués, options développeur coupées. Tu peux ouvrir ta banque."
+            } catch (e: Throwable) {
+                secureStatus = "Erreur : ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                secureRunning = false
+            }
+        }
+    }
+
     val shown = apps.filter { query.isBlank() || it.label.contains(query, ignoreCase = true) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
@@ -143,7 +200,12 @@ fun HomeScreen(
         topBar = {
             LargeTopAppBar(
                 title = { Text("GameHub") },
-                actions = { ShizukuBadge(shizuku, onClick = { showShizuku = true }) },
+                actions = {
+                    IconButton(onClick = { secureOpen = true }) {
+                        Icon(Icons.Rounded.Shield, contentDescription = "Appliquer et sécuriser")
+                    }
+                    ShizukuBadge(shizuku, onClick = { showShizuku = true })
+                },
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -301,6 +363,15 @@ fun HomeScreen(
             },
             onEditLink = { editing = null; linkEdit = LinkDraft(c, c.label, c.url) },
             onDismiss = { editing = null },
+        )
+    }
+
+    if (secureOpen) {
+        SecureDialog(
+            status = secureStatus,
+            running = secureRunning,
+            onStart = ::runSecure,
+            onDismiss = { secureOpen = false; secureStatus = null },
         )
     }
 

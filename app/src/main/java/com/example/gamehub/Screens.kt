@@ -213,6 +213,46 @@ fun PickerDialog(added: Set<String>, onToggle: (InstalledApp) -> Unit, onAddLink
     }
 }
 
+/** Assistant « Appliquer et sécuriser » : options dev ON → Shizuku → réglages → options dev OFF. */
+@Composable
+fun SecureDialog(status: String?, running: Boolean, onStart: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = { if (!running) onDismiss() },
+        icon = { Icon(Icons.Rounded.Shield, contentDescription = null) },
+        title = { Text("Appliquer et sécuriser") },
+        text = {
+            Column {
+                if (status == null) {
+                    Text("En un tap, GameHub :")
+                    Spacer(Modifier.height(8.dp))
+                    Text("1. active les options développeur")
+                    Text("2. attend que Shizuku démarre")
+                    Text("3. applique les réglages de toutes tes applis")
+                    Text("4. coupe les options développeur")
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Ensuite, ton appli bancaire peut s'ouvrir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (running) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        if (running) Spacer(Modifier.width(12.dp))
+                        Text(status)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!running) TextButton(onClick = onStart) { Text(if (status == null) "Lancer" else "Relancer") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !running) { Text("Fermer") }
+        },
+    )
+}
+
 /** Feuille de réglages d'une appli. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
