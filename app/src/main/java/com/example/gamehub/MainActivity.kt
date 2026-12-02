@@ -4,20 +4,38 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
+import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toOffset
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -33,11 +51,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun LazyGridItemInfo.hit(p: Offset) =
+    p.x >= offset.x && p.x < offset.x + size.width && p.y >= offset.y && p.y < offset.y + size.height
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(store: Store) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val snackbar = remember { SnackbarHostState() }
     var apps by remember { mutableStateOf(store.load()) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -45,9 +67,24 @@ fun HomeScreen(store: Store) {
     var picking by remember { mutableStateOf(false) }
     var shizuku by remember { mutableStateOf(Shell.state()) }
 
+    // Glisser-déposer
+    val gridState = rememberLazyGridState()
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragStart by remember { mutableStateOf(Offset.Zero) }
+    var dragDelta by remember { mutableStateOf(Offset.Zero) }
+    var autoScroll by remember { mutableFloatStateOf(0f) }
+    val edge = with(LocalDensity.current) { 72.dp.toPx() }
+
     // Suivi de l'état de Shizuku (démarrage / autorisation).
     LaunchedEffect(Unit) {
         while (true) { shizuku = Shell.state(); delay(2000) }
+    }
+    // Défilement automatique quand on glisse une icône vers le haut ou le bas.
+    LaunchedEffect(dragKey) {
+        while (dragKey != null) {
+            if (autoScroll != 0f) gridState.scrollBy(autoScroll)
+            delay(16)
+        }
     }
 
     fun refresh() { apps = store.load() }
@@ -55,13 +92,17 @@ fun HomeScreen(store: Store) {
         store.save(c); refresh()
         scope.launch(Dispatchers.IO) { Controller.apply(c) }
     }
-    fun play(c: AppConfig) = scope.launch {
-        withContext(Dispatchers.IO) { Controller.prepare(c) }
-        if (!Controller.open(ctx, c.pkg)) snackbar.showSnackbar("Impossible de lancer ${c.label}")
+    fun play(c: AppConfig) {
+        scope.launch {
+            withContext(Dispatchers.IO) { Controller.prepare(c) }
+            if (!Controller.open(ctx, c.pkg)) snackbar.showSnackbar("Impossible de lancer ${c.label}")
+        }
     }
+    fun isApp(key: Any): Boolean = key is String && apps.any { it.pkg == key }
 
     val shown = apps.filter { query.isBlank() || it.label.contains(query, ignoreCase = true) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -81,18 +122,64 @@ fun HomeScreen(store: Store) {
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
-        val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(150.dp),
+            state = gridState,
+            columns = GridCells.Adaptive(80.dp),
             contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp,
+                start = 12.dp, end = 12.dp,
                 top = pad.calculateTopPadding() + 4.dp,
                 bottom = pad.calculateBottomPadding() + 96.dp,
             ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.pointerInput(Unit) {
+                // Appui long : réglages. Appui long + glisser : déplacer l'icône.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val lp = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                    val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.hit(lp.position) }
+                        ?: return@awaitEachGesture
+                    val key = hit.key as? String ?: return@awaitEachGesture
+                    if (!isApp(key)) return@awaitEachGesture
+
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    dragKey = key
+                    dragStart = hit.offset.toOffset()
+                    dragDelta = Offset.Zero
+                    var moved = false
+                    val slop = 12.dp.toPx()
+                    lp.consume()
+
+                    while (true) {
+                        // Passe Initial : on consomme avant l'icône, pour qu'elle ne lance pas l'appli au relâchement.
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        val ch = ev.changes.firstOrNull { it.id == lp.id } ?: break
+                        if (!ch.pressed) { ch.consume(); break }
+                        dragDelta += ch.positionChange()
+                        ch.consume()
+                        if (dragDelta.getDistance() > slop) moved = true
+                        autoScroll = when {
+                            ch.position.y < edge -> -14f
+                            ch.position.y > size.height - edge -> 14f
+                            else -> 0f
+                        }
+                        if (!moved) continue
+                        val items = gridState.layoutInfo.visibleItemsInfo
+                        val cur = items.firstOrNull { it.key == key } ?: continue
+                        val center = dragStart + dragDelta + Offset(cur.size.width / 2f, cur.size.height / 2f)
+                        val target = items.firstOrNull { it.key != key && isApp(it.key) && it.hit(center) } ?: continue
+                        val list = apps.toMutableList()
+                        val from = list.indexOfFirst { it.pkg == key }
+                        val to = list.indexOfFirst { it.pkg == target.key }
+                        if (from >= 0 && to >= 0) { list.add(to, list.removeAt(from)); apps = list }
+                    }
+
+                    autoScroll = 0f
+                    dragKey = null
+                    if (moved) store.saveOrder(apps.map { it.pkg }) else editing = key
+                }
+            },
         ) {
-            if (shizuku != ShizukuState.READY) item(span = full) {
+            if (shizuku != ShizukuState.READY) item(key = "__shizuku", span = full) {
                 ShizukuCard(
                     state = shizuku,
                     onAuthorize = {
@@ -104,16 +191,44 @@ fun HomeScreen(store: Store) {
                     },
                 )
             }
-            if (apps.isNotEmpty()) item(span = full) {
-                SearchField(query, { query = it }, "Rechercher dans mes applis")
+            if (apps.isNotEmpty()) {
+                item(key = "__search", span = full) {
+                    SearchField(query, { query = it }, "Rechercher dans mes applis")
+                }
+                item(key = "__hint", span = full) {
+                    Text(
+                        "Touche pour jouer · appui long pour régler · maintiens et glisse pour déplacer",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                }
             }
-            if (apps.isEmpty()) item(span = full) { EmptyState() }
-            else if (shown.isEmpty()) item(span = full) {
+            if (apps.isEmpty()) item(key = "__empty", span = full) { EmptyState() }
+            else if (shown.isEmpty()) item(key = "__none", span = full) {
                 Text("Aucun résultat pour « $query »", Modifier.padding(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(shown, key = { it.pkg }) { c ->
-                AppTile(c, onOpen = { editing = c.pkg }, onPlay = { play(c) })
+                val dragging = dragKey == c.pkg
+                LauncherIcon(
+                    c,
+                    onClick = { play(c) },
+                    modifier = if (dragging) Modifier
+                        .zIndex(1f)
+                        .graphicsLayer {
+                            val base = gridState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key == c.pkg }?.offset?.toOffset() ?: dragStart
+                            val t = dragStart + dragDelta - base
+                            translationX = t.x
+                            translationY = t.y
+                            scaleX = 1.15f
+                            scaleY = 1.15f
+                            alpha = 0.9f
+                        }
+                    else Modifier.animateItem(),
+                )
             }
         }
     }

@@ -5,6 +5,7 @@ import android.os.Build
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -139,54 +140,35 @@ fun ShizukuCard(state: ShizukuState, onAuthorize: () -> Unit, onOpenShizuku: () 
     }
 }
 
-/** Petites icônes résumant les réglages actifs d'une appli. */
+/** Icône façon lanceur : un tap lance l'appli. */
 @Composable
-fun StatusIcons(c: AppConfig) {
-    val icons = buildList<Pair<ImageVector, String>> {
-        if (c.noAudioFocus) add(Icons.Rounded.MusicNote to "Musique conservée")
-        if (c.mute) add(Icons.Rounded.VolumeOff to "Muet")
-        if (c.blockMic) add(Icons.Rounded.MicOff to "Micro bloqué")
-        if (c.dnd) add(Icons.Rounded.DoNotDisturbOn to "Ne pas déranger")
-        if (c.restrictBackground) add(Icons.Rounded.Block to "Arrière-plan bloqué")
-        when (c.gameMode) {
-            "performance" -> add(Icons.Rounded.Bolt to "Performance")
-            "battery" -> add(Icons.Rounded.BatterySaver to "Économie")
-        }
-    }
-    if (icons.isEmpty()) {
-        Text("Par défaut", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    } else Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        icons.forEach { (icon, desc) ->
-            Icon(icon, contentDescription = desc, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-@Composable
-fun AppTile(c: AppConfig, onOpen: () -> Unit, onPlay: () -> Unit) {
-    ElevatedCard(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
-        Column(
-            Modifier.fillMaxWidth().padding(14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            AppIcon(c.pkg, 64.dp)
-            Spacer(Modifier.height(10.dp))
-            Text(
-                c.label,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(6.dp))
-            Box(Modifier.height(18.dp), contentAlignment = Alignment.Center) { StatusIcons(c) }
-            Spacer(Modifier.height(10.dp))
-            FilledTonalButton(onClick = onPlay, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Jouer")
+fun LauncherIcon(c: AppConfig, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box {
+            AppIcon(c.pkg, 58.dp)
+            if (c.mute) Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).size(22.dp),
+            ) {
+                Icon(Icons.Rounded.VolumeOff, contentDescription = "Muet", modifier = Modifier.padding(4.dp))
             }
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            c.label,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
