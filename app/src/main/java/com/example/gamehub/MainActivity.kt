@@ -1,134 +1,152 @@
 package com.example.gamehub
 
-import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.clickable
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
-import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val store = Store(this)
-        setContent { MaterialTheme(colorScheme = darkColorScheme()) { Surface { Home(store) } } }
+        setContent { GameHubTheme { HomeScreen(store) } }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(store: Store) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var apps by remember { mutableStateOf(store.load()) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var editing by remember { mutableStateOf<String?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var shizuku by remember { mutableStateOf(Shell.state()) }
+
+    // Suivi de l'état de Shizuku (démarrage / autorisation).
+    LaunchedEffect(Unit) {
+        while (true) { shizuku = Shell.state(); delay(2000) }
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
-    @Composable
-    fun Home(store: Store) {
-        var apps by remember { mutableStateOf(store.load()) }
-        var edit by remember { mutableStateOf<AppConfig?>(null) }
-        var picking by remember { mutableStateOf(false) }
-        var ready by remember { mutableStateOf(Shell.available()) }
+    fun refresh() { apps = store.load() }
+    fun save(c: AppConfig) {
+        store.save(c); refresh()
+        scope.launch(Dispatchers.IO) { Controller.apply(c) }
+    }
+    fun play(c: AppConfig) = scope.launch {
+        withContext(Dispatchers.IO) { Controller.prepare(c) }
+        if (!Controller.open(ctx, c.pkg)) snackbar.showSnackbar("Impossible de lancer ${c.label}")
+    }
 
-        fun update(c: AppConfig) {
-            store.save(c); apps = store.load(); edit = c
-            thread { Controller.apply(c) }
-        }
+    val shown = apps.filter { query.isBlank() || it.label.contains(query, ignoreCase = true) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-        Scaffold(
-            topBar = { TopAppBar(title = { Text("GameHub") }) },
-            floatingActionButton = { FloatingActionButton({ picking = true }) { Icon(Icons.Default.Add, "Ajouter") } },
-        ) { pad ->
-            Column(Modifier.padding(pad).padding(16.dp)) {
-                if (!ready) {
-                    Card(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("Shizuku requis pour couper le son / bloquer le focus audio.")
-                            Text("1) Installe et démarre Shizuku (débogage sans fil).", style = MaterialTheme.typography.bodySmall)
-                            Button({
-                                try { Shizuku.requestPermission(1) } catch (_: Throwable) {}
-                                ready = Shell.available()
-                            }) { Text("Autoriser / revérifier") }
-                        }
-                    }
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(apps, key = { it.pkg }) { c ->
-                        Card(Modifier.fillMaxWidth().clickable { edit = c }) {
-                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(c.label, style = MaterialTheme.typography.titleMedium)
-                                    Text(buildList {
-                                        if (c.mute) add("Muet"); if (c.noAudioFocus) add("Sans focus audio")
-                                        if (c.blockMic) add("Micro bloqué"); if (c.dnd) add("NPD")
-                                    }.joinToString(" · ").ifEmpty { "Réglages par défaut" },
-                                        style = MaterialTheme.typography.bodySmall)
-                                }
-                                IconButton({ thread { Controller.launch(this@MainActivity, c) } }) {
-                                    Icon(Icons.Default.PlayArrow, "Lancer")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        edit?.let { c ->
-            ModalBottomSheet({ edit = null }) {
-                Column(Modifier.padding(16.dp).padding(bottom = 24.dp)) {
-                    Text(c.label, style = MaterialTheme.typography.titleLarge)
-                    Toggle("Couper le son de l'appli", c.mute) { update(c.copy(mute = it)) }
-                    Toggle("Bloquer le focus audio (Spotify continue)", c.noAudioFocus) { update(c.copy(noAudioFocus = it)) }
-                    Toggle("Bloquer le micro", c.blockMic) { update(c.copy(blockMic = it)) }
-                    Toggle("Interdire l'arrière-plan", c.restrictBackground) { update(c.copy(restrictBackground = it)) }
-                    Toggle("Ne pas déranger au lancement", c.dnd) { update(c.copy(dnd = it)) }
-                    Text("Mode jeu", Modifier.padding(top = 8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("standard", "performance", "battery").forEach { m ->
-                            FilterChip(c.gameMode == m, { update(c.copy(gameMode = m)) }, { Text(m) })
-                        }
-                    }
-                    Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton({ thread { Controller.stop(c) } }) { Text("Forcer l'arrêt") }
-                        OutlinedButton({ store.remove(c.pkg); apps = store.load(); edit = null }) { Text("Retirer") }
-                    }
-                }
-            }
-        }
-
-        if (picking) {
-            val installed = remember {
-                packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-                    .filter { packageManager.getLaunchIntentForPackage(it.packageName) != null }
-                    .map { it.packageName to packageManager.getApplicationLabel(it).toString() }
-                    .sortedBy { it.second.lowercase() }
-            }
-            AlertDialog(
-                onDismissRequest = { picking = false },
-                confirmButton = { TextButton({ picking = false }) { Text("Fermer") } },
-                title = { Text("Ajouter une appli") },
-                text = {
-                    LazyColumn {
-                        items(installed) { (pkg, label) ->
-                            Text(label, Modifier.fillMaxWidth().clickable {
-                                store.save(AppConfig(pkg, label)); apps = store.load(); picking = false
-                            }.padding(12.dp))
-                        }
-                    }
-                },
+    Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = {
+            LargeTopAppBar(
+                title = { Text("GameHub") },
+                actions = { ShizukuBadge(shizuku) },
+                scrollBehavior = scrollBehavior,
             )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { picking = true },
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("Ajouter") },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { pad ->
+        val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(150.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp,
+                top = pad.calculateTopPadding() + 4.dp,
+                bottom = pad.calculateBottomPadding() + 96.dp,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (shizuku != ShizukuState.READY) item(span = full) {
+                ShizukuCard(
+                    state = shizuku,
+                    onAuthorize = {
+                        try { Shizuku.requestPermission(1) } catch (_: Throwable) {}
+                    },
+                    onOpenShizuku = {
+                        if (!Controller.open(ctx, "moe.shizuku.privileged.api"))
+                            scope.launch { snackbar.showSnackbar("Shizuku n'est pas installé") }
+                    },
+                )
+            }
+            if (apps.isNotEmpty()) item(span = full) {
+                SearchField(query, { query = it }, "Rechercher dans mes applis")
+            }
+            if (apps.isEmpty()) item(span = full) { EmptyState() }
+            else if (shown.isEmpty()) item(span = full) {
+                Text("Aucun résultat pour « $query »", Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(shown, key = { it.pkg }) { c ->
+                AppTile(c, onOpen = { editing = c.pkg }, onPlay = { play(c) })
+            }
         }
     }
 
-    @Composable
-    private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f)); Switch(value, onChange)
-        }
+    apps.find { it.pkg == editing }?.let { c ->
+        SettingsSheet(
+            c = c,
+            onChange = ::save,
+            onPlay = { editing = null; play(c) },
+            onStop = {
+                scope.launch(Dispatchers.IO) { Controller.stop(c) }
+                scope.launch { snackbar.showSnackbar("${c.label} arrêté") }
+            },
+            onRemove = {
+                editing = null
+                store.remove(c.pkg); refresh()
+                scope.launch {
+                    val r = snackbar.showSnackbar("${c.label} retiré", actionLabel = "Annuler", duration = SnackbarDuration.Short)
+                    if (r == SnackbarResult.ActionPerformed) { store.save(c); refresh() }
+                }
+            },
+            onDismiss = { editing = null },
+        )
+    }
+
+    if (picking) {
+        PickerDialog(
+            added = apps.map { it.pkg }.toSet(),
+            onToggle = { app ->
+                if (apps.any { it.pkg == app.pkg }) { store.remove(app.pkg); refresh() }
+                else save(AppConfig(app.pkg, app.label))
+            },
+            onDismiss = { picking = false },
+        )
     }
 }

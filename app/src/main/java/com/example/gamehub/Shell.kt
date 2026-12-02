@@ -1,12 +1,21 @@
 package com.example.gamehub
 
+import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
+
+enum class ShizukuState { NOT_RUNNING, NO_PERMISSION, READY }
 
 /** Exécute des commandes shell via Shizuku (droits ADB). */
 object Shell {
-    fun available(): Boolean = try {
-        Shizuku.pingBinder() && Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED
-    } catch (e: Throwable) { false }
+    fun state(): ShizukuState = try {
+        when {
+            !Shizuku.pingBinder() -> ShizukuState.NOT_RUNNING
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> ShizukuState.READY
+            else -> ShizukuState.NO_PERMISSION
+        }
+    } catch (e: Throwable) { ShizukuState.NOT_RUNNING }
+
+    fun available(): Boolean = state() == ShizukuState.READY
 
     fun run(vararg cmd: String): String {
         // Shizuku.newProcess est privée depuis l'API 13 : appel par réflexion (méthode courante).
