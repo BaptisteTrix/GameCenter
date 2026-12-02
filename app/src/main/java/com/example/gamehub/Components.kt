@@ -120,13 +120,112 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
 }
 
 @Composable
-fun ShizukuBadge(state: ShizukuState) {
+fun ShizukuBadge(state: ShizukuState, onClick: () -> Unit) {
     val (label, bg, fg) = when (state) {
         ShizukuState.READY -> Triple("Shizuku actif", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
         ShizukuState.NO_PERMISSION -> Triple("À autoriser", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
         ShizukuState.NOT_RUNNING -> Triple("Shizuku arrêté", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
     }
-    Surface(color = bg, contentColor = fg, shape = CircleShape, modifier = Modifier.padding(end = 12.dp)) {
+    Surface(onClick = onClick, color = bg, contentColor = fg, shape = CircleShape, modifier = Modifier.padding(end = 12.dp)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(fg))
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** Détails de Shizuku, affichés dans une feuille quand on touche le badge. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ShizukuSheet(state: ShizukuState, onAuthorize: () -> Unit, onOpenShizuku: () -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
+            Text(
+                when (state) {
+                    ShizukuState.READY -> "Shizuku est actif"
+                    ShizukuState.NO_PERMISSION -> "GameHub doit être autorisé"
+                    ShizukuState.NOT_RUNNING -> "Shizuku n'est pas démarré"
+                },
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                when (state) {
+                    ShizukuState.READY -> "Tes réglages (son, focus audio, micro…) s'appliquent dès que tu les changes."
+                    ShizukuState.NO_PERMISSION -> "Autorise GameHub dans Shizuku pour pouvoir appliquer les réglages."
+                    ShizukuState.NOT_RUNNING ->
+                        "Démarre Shizuku (débogage sans fil) pour changer les réglages. " +
+                            "Les réglages déjà appliqués restent en place sans Shizuku."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(16.dp))
+            when (state) {
+                ShizukuState.READY -> {}
+                ShizukuState.NO_PERMISSION -> Button(onClick = onAuthorize) { Text("Autoriser") }
+                ShizukuState.NOT_RUNNING -> Button(onClick = onOpenShizuku) { Text("Ouvrir Shizuku") }
+            }
+        }
+    }
+}
+
+/** Icône d'un lien : initiale sur fond coloré + petite icône du navigateur. */
+@Composable
+fun LinkIcon(c: AppConfig, size: Dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(size).clip(RoundedCornerShape(size / 4)).background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            c.label.firstOrNull()?.uppercase() ?: "?",
+            style = if (size >= 48.dp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        if (c.browser.isNotEmpty()) AppIcon(
+            c.browser, size * 0.36f,
+            Modifier.align(Alignment.BottomEnd).padding(size * 0.06f),
+        )
+    }
+}
+
+/** Icône d'une appli ou d'un lien. */
+@Composable
+fun ItemIcon(c: AppConfig, size: Dp, modifier: Modifier = Modifier) {
+    if (c.isLink) LinkIcon(c, size, modifier) else AppIcon(c.pkg, size, modifier)
+}
+
+@Composable
+fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
+    TextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = modifier.fillMaxWidth(),
+        placeholder = { Text(placeholder) },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+        trailingIcon = {
+            if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) {
+                Icon(Icons.Rounded.Close, contentDescription = "Effacer")
+            }
+        },
+        singleLine = true,
+        shape = CircleShape,
+        colors = TextFieldDefaults.colors(
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent,
+        ),
+    )
+}
+
+@Composable
+fun ShizukuBadge(state: ShizukuState, onClick: () -> Unit) {
+    val (label, bg, fg) = when (state) {
+        ShizukuState.READY -> Triple("Shizuku actif", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+        ShizukuState.NO_PERMISSION -> Triple("À autoriser", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+        ShizukuState.NOT_RUNNING -> Triple("Shizuku arrêté", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+    }
+    Surface(onClick = onClick, color = bg, contentColor = fg, shape = CircleShape, modifier = Modifier.padding(end = 12.dp)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(fg))
             Spacer(Modifier.width(6.dp))

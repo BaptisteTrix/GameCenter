@@ -88,6 +88,7 @@ fun HomeScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
+    var showShizuku by remember { mutableStateOf(false) }
     var linkEdit by remember { mutableStateOf<LinkDraft?>(null) }
     LaunchedEffect(sharedLink) {
         if (sharedLink != null) { linkEdit = sharedLink; onSharedConsumed() }
@@ -142,7 +143,7 @@ fun HomeScreen(
         topBar = {
             LargeTopAppBar(
                 title = { Text("GameHub") },
-                actions = { ShizukuBadge(shizuku) },
+                actions = { ShizukuBadge(shizuku, onClick = { showShizuku = true }) },
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -234,18 +235,6 @@ fun HomeScreen(
                 }
             },
         ) {
-            if (shizuku != ShizukuState.READY) item(key = "__shizuku", span = full) {
-                ShizukuCard(
-                    state = shizuku,
-                    onAuthorize = {
-                        try { Shizuku.requestPermission(1) } catch (_: Throwable) {}
-                    },
-                    onOpenShizuku = {
-                        if (!Controller.open(ctx, "moe.shizuku.privileged.api"))
-                            scope.launch { snackbar.showSnackbar("Shizuku n'est pas installé") }
-                    },
-                )
-            }
             if (apps.isNotEmpty()) {
                 item(key = "__search", span = full) {
                     SearchField(query, { query = it }, "Rechercher dans mes applis")
@@ -312,6 +301,18 @@ fun HomeScreen(
             },
             onEditLink = { editing = null; linkEdit = LinkDraft(c, c.label, c.url) },
             onDismiss = { editing = null },
+        )
+    }
+
+    if (showShizuku) {
+        ShizukuSheet(
+            state = shizuku,
+            onAuthorize = { try { Shizuku.requestPermission(1) } catch (_: Throwable) {} },
+            onOpenShizuku = {
+                if (!Controller.open(ctx, "moe.shizuku.privileged.api"))
+                    scope.launch { snackbar.showSnackbar("Shizuku n'est pas installé") }
+            },
+            onDismiss = { showShizuku = false },
         )
     }
 
