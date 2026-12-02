@@ -1,5 +1,6 @@
 package com.example.gamehub
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -44,18 +45,41 @@ import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
 class MainActivity : ComponentActivity() {
+    // Lien reçu via « Partager » depuis Brave (ou une autre appli).
+    private var shared by mutableStateOf<LinkDraft?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val store = Store(this)
-        setContent { GameHubTheme { HomeScreen(store) } }
+        if (savedInstanceState == null) shared = parseShare(intent)
+        setContent {
+            GameHubTheme { HomeScreen(store, sharedLink = shared, onSharedConsumed = { shared = null }) }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        parseShare(intent)?.let { shared = it }
+    }
+
+    private fun parseShare(i: Intent?): LinkDraft? {
+        if (i?.action != Intent.ACTION_SEND) return null
+        val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return null
+        val url = Regex("""https?://\S+""").find(text)?.value ?: return null
+        return LinkDraft(existing = null, name = i.getStringExtra(Intent.EXTRA_SUBJECT) ?: "", url = url)
     }
 }
 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(store: Store, pollShizuku: Boolean = true) {
+fun HomeScreen(
+    store: Store,
+    pollShizuku: Boolean = true,
+    sharedLink: LinkDraft? = null,
+    onSharedConsumed: () -> Unit = {},
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -64,6 +88,10 @@ fun HomeScreen(store: Store, pollShizuku: Boolean = true) {
     var query by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
+    var linkEdit by remember { mutableStateOf<LinkDraft?>(null) }
+    LaunchedEffect(sharedLink) {
+        if (sharedLink != null) { linkEdit = sharedLink; onSharedConsumed() }
+    }
     var shizuku by remember { mutableStateOf(Shell.state()) }
 
     // Glisser-déposer
@@ -100,7 +128,7 @@ fun HomeScreen(store: Store, pollShizuku: Boolean = true) {
     fun play(c: AppConfig) {
         scope.launch {
             withContext(Dispatchers.IO) { Controller.prepare(c) }
-            if (!Controller.open(ctx, c.pkg)) snackbar.showSnackbar("Impossible de lancer ${c.label}")
+            if (!Controller.open(ctx, c)) snackbar.showSnackbar("Impossible de lancer ${c.label}")
         }
     }
     fun isApp(key: Any): Boolean = key is String && apps.any { it.pkg == key }
@@ -282,7 +310,20 @@ fun HomeScreen(store: Store, pollShizuku: Boolean = true) {
                     if (r == SnackbarResult.ActionPerformed) { store.save(c); refresh() }
                 }
             },
+            onEditLink = { editing = null; linkEdit = LinkDraft(c, c.label, c.url) },
             onDismiss = { editing = null },
+        )
+    }
+
+    linkEdit?.let { draft ->
+        LinkDialog(
+            draft = draft,
+            onSave = { name, url, browser ->
+                val base = draft.existing ?: AppConfig("link:${System.currentTimeMillis()}", name)
+                save(base.copy(label = name, url = url, browser = browser))
+                linkEdit = null
+            },
+            onDismiss = { linkEdit = null },
         )
     }
 
@@ -293,6 +334,7 @@ fun HomeScreen(store: Store, pollShizuku: Boolean = true) {
                 if (apps.any { it.pkg == app.pkg }) { store.remove(app.pkg); refresh() }
                 else save(AppConfig(app.pkg, app.label))
             },
+            onAddLink = { picking = false; linkEdit = LinkDraft(null, "", "") },
             onDismiss = { picking = false },
         )
     }

@@ -71,6 +71,31 @@ fun AppIcon(pkg: String, size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
+/** Icône d'un lien : initiale sur fond coloré + petite icône du navigateur. */
+@Composable
+fun LinkIcon(c: AppConfig, size: Dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(size).clip(RoundedCornerShape(size / 4)).background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            c.label.firstOrNull()?.uppercase() ?: "?",
+            style = if (size >= 48.dp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        if (c.browser.isNotEmpty()) AppIcon(
+            c.browser, size * 0.36f,
+            Modifier.align(Alignment.BottomEnd).padding(size * 0.06f),
+        )
+    }
+}
+
+/** Icône d'une appli ou d'un lien. */
+@Composable
+fun ItemIcon(c: AppConfig, size: Dp, modifier: Modifier = Modifier) {
+    if (c.isLink) LinkIcon(c, size, modifier) else AppIcon(c.pkg, size, modifier)
+}
+
 @Composable
 fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
     TextField(
@@ -152,7 +177,7 @@ fun LauncherIcon(c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier) 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box {
-            AppIcon(c.pkg, 58.dp)
+            ItemIcon(c, 58.dp)
             if (c.mute) Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.errorContainer,

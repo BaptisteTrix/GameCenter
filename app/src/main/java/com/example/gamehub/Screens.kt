@@ -3,6 +3,12 @@ package com.example.gamehub
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,10 +50,102 @@ fun loadInstalledApps(ctx: Context): List<InstalledApp> {
         .sortedBy { it.label.lowercase() }
 }
 
+data class Browser(val pkg: String, val label: String)
+
+/** Navigateurs installés (Brave en premier s'il est là). */
+fun loadBrowsers(ctx: Context): List<Browser> {
+    val pm = ctx.packageManager
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+    return pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+        .map { it.activityInfo.packageName }
+        .distinct()
+        .map { Browser(it, try { pm.getApplicationLabel(pm.getApplicationInfo(it, 0)).toString() } catch (e: Exception) { it }) }
+        .sortedWith(compareBy<Browser>({ it.pkg != BRAVE }, { it.label.lowercase() }))
+}
+
+/** Fenêtre de création / modification d'un lien web. */
+@Composable
+fun LinkDialog(draft: LinkDraft, onSave: (name: String, url: String, browser: String) -> Unit, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val browsers by produceState<List<Browser>?>(null) {
+        value = withContext(Dispatchers.IO) { loadBrowsers(ctx) }
+    }
+    var name by remember { mutableStateOf(draft.name) }
+    var url by remember { mutableStateOf(draft.url) }
+    var browser by remember { mutableStateOf(draft.existing?.browser ?: "") }
+    // Par défaut : Brave s'il est installé, sinon le premier navigateur trouvé.
+    LaunchedEffect(browsers) {
+        val list = browsers
+        if (browser.isEmpty() && !list.isNullOrEmpty()) browser = list.first().pkg
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+        title = { Text(if (draft.existing == null) "Ajouter un lien" else "Modifier le lien") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = url, onValueChange = { url = it },
+                    label = { Text("Adresse") }, placeholder = { Text("exemple.com") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it },
+                    label = { Text("Nom") },
+                    placeholder = { Text(defaultLinkName(normalizeUrl(url)).ifEmpty { "Mon site" }) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(16.dp))
+                Text("Ouvrir avec", style = MaterialTheme.typography.labelLarge)
+                val list = browsers
+                when {
+                    list == null -> CircularProgressIndicator(Modifier.padding(8.dp))
+                    list.isEmpty() -> Text("Aucun navigateur trouvé : le lien s'ouvrira avec celui par défaut.",
+                        style = MaterialTheme.typography.bodySmall)
+                    else -> list.forEach { b ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .selectable(selected = browser == b.pkg, role = Role.RadioButton, onClick = { browser = b.pkg })
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = browser == b.pkg, onClick = null)
+                            Spacer(Modifier.width(8.dp))
+                            AppIcon(b.pkg, 28.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(b.label)
+                        }
+                    }
+                }
+                if (list != null && list.none { it.pkg == BRAVE }) Text(
+                    "Brave n'est pas installé.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = url.isNotBlank(),
+                onClick = {
+                    val u = normalizeUrl(url)
+                    onSave(name.trim().ifEmpty { defaultLinkName(u) }, u, browser)
+                },
+            ) { Text("Enregistrer") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
+    )
+}
+
 /** Sélecteur plein écran : recherche, filtre « Jeux », ajout/retrait en un tap. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PickerDialog(added: Set<String>, onToggle: (InstalledApp) -> Unit, onDismiss: () -> Unit) {
+fun PickerDialog(added: Set<String>, onToggle: (InstalledApp) -> Unit, onAddLink: () -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val installed by produceState<List<InstalledApp>?>(null) {
         value = withContext(Dispatchers.IO) { loadInstalledApps(ctx) }
@@ -64,6 +162,13 @@ fun PickerDialog(added: Set<String>, onToggle: (InstalledApp) -> Unit, onDismiss
                         IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Fermer") }
                     },
                     actions = { TextButton(onClick = onDismiss) { Text("Terminé") } },
+                )
+                ListItem(
+                    headlineContent = { Text("Ajouter un lien web") },
+                    supportingContent = { Text("Un site ou un jeu en ligne, ouvert dans Brave") },
+                    leadingContent = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                    trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
+                    modifier = Modifier.clickable(onClick = onAddLink),
                 )
                 SearchField(query, { query = it }, "Rechercher une appli", Modifier.padding(horizontal = 16.dp))
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -117,16 +222,17 @@ fun SettingsSheet(
     onPlay: () -> Unit,
     onStop: () -> Unit,
     onRemove: () -> Unit,
+    onEditLink: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                AppIcon(c.pkg, 56.dp)
+                ItemIcon(c, 56.dp)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(c.label, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(c.pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text(if (c.isLink) c.url else c.pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -137,6 +243,17 @@ fun SettingsSheet(
                 OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.Stop, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Arrêter")
                 }
+            }
+            if (c.isLink) {
+                OutlinedButton(onClick = onEditLink, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
+                    Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Modifier le lien")
+                }
+                Text(
+                    "Les réglages ci-dessous s'appliquent à tout le navigateur, pas seulement à ce lien.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                )
             }
             HorizontalDivider()
 

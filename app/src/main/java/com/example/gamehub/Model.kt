@@ -1,9 +1,14 @@
 package com.example.gamehub
 
 import android.content.Context
+import android.net.Uri
+import java.net.URLDecoder
+import java.net.URLEncoder
+
+const val BRAVE = "com.brave.browser"
 
 data class AppConfig(
-    val pkg: String,
+    val pkg: String,                      // nom du paquet, ou identifiant "link:…" pour un lien web
     val label: String,
     val mute: Boolean = false,            // coupe le son de l'appli (AppOp PLAY_AUDIO)
     val noAudioFocus: Boolean = true,     // l'appli ne peut plus voler le focus audio (Spotify continue)
@@ -11,7 +16,24 @@ data class AppConfig(
     val restrictBackground: Boolean = false, // interdit l'exécution en arrière-plan
     val dnd: Boolean = false,             // ne pas déranger pendant le jeu
     val gameMode: String = "standard",    // standard | performance | battery
-)
+    val url: String = "",                 // lien web (vide pour une appli)
+    val browser: String = "",             // navigateur qui ouvre le lien
+) {
+    val isLink: Boolean get() = url.isNotEmpty()
+    /** Paquet sur lequel appliquer les réglages : le navigateur pour un lien. */
+    val target: String get() = if (isLink) browser else pkg
+}
+
+/** Brouillon de lien à créer ou modifier. */
+data class LinkDraft(val existing: AppConfig?, val name: String, val url: String)
+
+fun normalizeUrl(input: String): String {
+    val s = input.trim()
+    return if (s.isEmpty() || s.contains("://")) s else "https://$s"
+}
+
+fun defaultLinkName(url: String): String =
+    Uri.parse(url).host?.removePrefix("www.")?.takeIf { it.isNotEmpty() } ?: url
 
 /** Stockage simple dans SharedPreferences (une ligne par appli, champs séparés par '|'). */
 class Store(ctx: Context) {
@@ -21,7 +43,9 @@ class Store(ctx: Context) {
     fun load(): List<AppConfig> = sp.all.values.mapNotNull { v ->
         val f = (v as? String)?.split("|") ?: return@mapNotNull null
         if (f.size < 8) null else AppConfig(f[0], f[1], f[2].toBoolean(), f[3].toBoolean(),
-            f[4].toBoolean(), f[5].toBoolean(), f[6].toBoolean(), f[7])
+            f[4].toBoolean(), f[5].toBoolean(), f[6].toBoolean(), f[7],
+            url = f.getOrNull(8)?.let { URLDecoder.decode(it, "UTF-8") } ?: "",
+            browser = f.getOrNull(9) ?: "")
     }.let { list ->
         // Ordre choisi par glisser-déposer ; les applis sans position vont à la fin, par nom.
         val idx = orderSp.getString("order", "")!!.split(",").withIndex().associate { it.value to it.index }
@@ -32,7 +56,8 @@ class Store(ctx: Context) {
 
     fun save(c: AppConfig) = sp.edit().putString(c.pkg,
         listOf(c.pkg, c.label.replace("|", " "), c.mute, c.noAudioFocus, c.blockMic,
-            c.restrictBackground, c.dnd, c.gameMode).joinToString("|")).apply()
+            c.restrictBackground, c.dnd, c.gameMode, URLEncoder.encode(c.url, "UTF-8"), c.browser)
+            .joinToString("|")).apply()
 
     fun remove(pkg: String) = sp.edit().remove(pkg).apply()
 }

@@ -2,6 +2,8 @@ package com.example.gamehub
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 
 /** Applique la config d'une appli au système (nécessite Shizuku). */
 object Controller {
@@ -10,13 +12,14 @@ object Controller {
 
     /** Applique les AppOps et le mode jeu. À appeler hors du thread UI. */
     fun apply(c: AppConfig) {
-        if (!Shell.available()) return
-        op(c.pkg, "PLAY_AUDIO", c.mute)
-        op(c.pkg, "TAKE_AUDIO_FOCUS", c.noAudioFocus)
-        op(c.pkg, "RECORD_AUDIO", c.blockMic)
-        op(c.pkg, "RUN_IN_BACKGROUND", c.restrictBackground)
+        val pkg = c.target  // pour un lien : le navigateur
+        if (pkg.isEmpty() || !Shell.available()) return
+        op(pkg, "PLAY_AUDIO", c.mute)
+        op(pkg, "TAKE_AUDIO_FOCUS", c.noAudioFocus)
+        op(pkg, "RECORD_AUDIO", c.blockMic)
+        op(pkg, "RUN_IN_BACKGROUND", c.restrictBackground)
         // Best-effort : dépend de la version d'Android / du constructeur.
-        Shell.run("cmd", "game", "mode", c.gameMode, c.pkg)
+        Shell.run("cmd", "game", "mode", c.gameMode, pkg)
     }
 
     /** Préparation avant lancement (hors thread UI). */
@@ -33,10 +36,27 @@ object Controller {
         return true
     }
 
+    /** Ouvre une appli ou un lien (thread UI). */
+    fun open(ctx: Context, c: AppConfig): Boolean =
+        if (c.isLink) openUrl(ctx, c.url, c.browser) else open(ctx, c.pkg)
+
+    fun isInstalled(ctx: Context, pkg: String): Boolean = try {
+        ctx.packageManager.getPackageInfo(pkg, 0); true
+    } catch (e: PackageManager.NameNotFoundException) { false }
+
+    fun openUrl(ctx: Context, url: String, browser: String): Boolean {
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // Navigateur choisi s'il est installé, sinon le navigateur par défaut.
+        if (browser.isNotEmpty() && isInstalled(ctx, browser)) i.setPackage(browser)
+        if (i.resolveActivity(ctx.packageManager) == null) return false
+        ctx.startActivity(i)
+        return true
+    }
+
     /** Force l'arrêt et désactive le Ne pas déranger (hors thread UI). */
     fun stop(c: AppConfig) {
         if (!Shell.available()) return
-        Shell.run("am", "force-stop", c.pkg)
+        if (c.target.isNotEmpty()) Shell.run("am", "force-stop", c.target)
         if (c.dnd) Shell.run("cmd", "notification", "set_dnd", "off")
     }
 }

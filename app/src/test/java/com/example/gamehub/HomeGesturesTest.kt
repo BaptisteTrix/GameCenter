@@ -26,6 +26,7 @@ class HomeGesturesTest {
         ctx.getSharedPreferences("order", Context.MODE_PRIVATE).edit().clear().commit()
         store = Store(ctx)
         labels.forEach { store.save(AppConfig("pkg.${it.lowercase()}", it)) }
+        store.save(AppConfig("link:1", "Zulu site", url = "https://zulu.example/play?a=1|b=2", browser = BRAVE))
         rule.setContent { GameHubTheme { HomeScreen(store, pollShizuku = false) } }
         rule.waitForIdle()
     }
@@ -34,6 +35,22 @@ class HomeGesturesTest {
         rule.onNodeWithText("Bravo").performTouchInput { click() }
         // Pas d'appli réelle dans Robolectric : le lancement échoue et affiche ce message.
         rule.waitUntil(5000) { rule.onAllNodesWithText("Impossible de lancer Bravo").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun linkIsStoredAndLaunchable() {
+        val link = Store(ctx).load().first { it.isLink }
+        assertEquals("https://zulu.example/play?a=1|b=2", link.url)
+        assertEquals(BRAVE, link.browser)
+        assertEquals(BRAVE, link.target)
+        // Aucun navigateur dans Robolectric : l'ouverture échoue proprement.
+        rule.onNodeWithText("Zulu site").performTouchInput { click() }
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Impossible de lancer Zulu site").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun normalizesUrls() {
+        assertEquals("https://poki.com", normalizeUrl(" poki.com "))
+        assertEquals("http://a.b", normalizeUrl("http://a.b"))
+        assertEquals("poki.com", defaultLinkName("https://www.poki.com/fr"))
     }
 
     @Test fun longPressOpensSettings() {
@@ -55,7 +72,7 @@ class HomeGesturesTest {
         node.performTouchInput { up() }
         rule.waitForIdle()
         val order = Store(ctx).load().map { it.label }
-        assertEquals(listOf("Bravo", "Charlie", "Delta", "Alpha", "Echo"), order)
+        assertEquals(listOf("Bravo", "Charlie", "Delta", "Alpha", "Echo", "Zulu site"), order)
         rule.onAllNodesWithText("Garder ma musique").assertCountEquals(0)
         rule.onAllNodesWithText("Impossible de lancer Alpha").assertCountEquals(0)
     }
