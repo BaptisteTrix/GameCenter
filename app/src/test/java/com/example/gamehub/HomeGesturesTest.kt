@@ -45,14 +45,14 @@ class HomeGesturesTest {
     @Test fun longPressDragReorders() {
         val from = rule.onNodeWithText("Alpha").fetchSemanticsNode().boundsInRoot.center
         val to = rule.onNodeWithText("Delta").fetchSemanticsNode().boundsInRoot.center
-        rule.onNodeWithText("Alpha").performTouchInput {
-            down(center)
-            advanceEventTime(800)
-            val steps = 20
-            repeat(steps) { moveBy(Offset((to.x - from.x) / steps, (to.y - from.y) / steps)) }
-            advanceEventTime(200)
-            up()
+        val node = rule.onNodeWithText("Alpha")
+        node.performTouchInput { down(center); advanceEventTime(800); moveBy(Offset(1f, 0f)) }
+        // Un mouvement par « frame », comme sur un vrai écran.
+        val steps = 30
+        repeat(steps) {
+            node.performTouchInput { moveBy(Offset((to.x - from.x - 1f) / steps, (to.y - from.y) / steps)) }
         }
+        node.performTouchInput { up() }
         rule.waitForIdle()
         val order = Store(ctx).load().map { it.label }
         assertEquals(listOf("Bravo", "Charlie", "Delta", "Alpha", "Echo"), order)

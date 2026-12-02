@@ -172,6 +172,7 @@ fun HomeScreen(store: Store, pollShizuku: Boolean = true) {
                     dragDelta = Offset.Zero
                     var moved = false
                     val slop = 12.dp.toPx()
+                    var waitLayout: Rect? = null  // position avant le dernier échange
 
                     while (true) {
                         // Passe Initial : on consomme avant l'icône, pour qu'elle ne lance pas l'appli au relâchement.
@@ -188,12 +189,15 @@ fun HomeScreen(store: Store, pollShizuku: Boolean = true) {
                         }
                         if (!moved) continue
                         val cur = bounds[key] ?: continue
+                        // Après un échange, on attend que la grille ait replacé l'icône avant d'en chercher un autre.
+                        if (cur == waitLayout) continue
+                        waitLayout = null
                         val center = dragStart + dragDelta + Offset(cur.width / 2f, cur.height / 2f)
                         val target = appAt(center) ?: continue
                         val list = apps.toMutableList()
                         val from = list.indexOfFirst { it.pkg == key }
                         val to = list.indexOfFirst { it.pkg == target }
-                        if (from >= 0 && to >= 0) { list.add(to, list.removeAt(from)); apps = list }
+                        if (from >= 0 && to >= 0) { list.add(to, list.removeAt(from)); apps = list; waitLayout = cur }
                     }
 
                     autoScroll = 0f
@@ -254,7 +258,8 @@ fun HomeScreen(store: Store, pollShizuku: Boolean = true) {
                             scaleY = 1.15f
                             alpha = 0.9f
                         }
-                    else Modifier.animateItem().then(measure),
+                    // Pas d'animation pendant le glisser : les positions mesurées restent exactes.
+                    else (if (dragKey == null) Modifier.animateItem() else Modifier).then(measure),
                 )
             }
         }
