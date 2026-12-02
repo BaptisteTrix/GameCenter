@@ -5,7 +5,7 @@ import android.os.Build
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -140,13 +141,13 @@ fun ShizukuCard(state: ShizukuState, onAuthorize: () -> Unit, onOpenShizuku: () 
     }
 }
 
-/** Icône façon lanceur : un tap lance l'appli. */
+/** Icône façon lanceur. Les gestes (toucher, appui long, glisser) sont gérés par la grille. */
 @Composable
-fun LauncherIcon(c: AppConfig, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun LauncherIcon(c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier) {
+    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, label = "press")
     Column(
         modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

@@ -6,7 +6,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -70,6 +69,7 @@ fun HomeScreen(store: Store) {
     // Glisser-déposer
     val gridState = rememberLazyGridState()
     var dragKey by remember { mutableStateOf<String?>(null) }
+    var pressedKey by remember { mutableStateOf<String?>(null) }
     var dragStart by remember { mutableStateOf(Offset.Zero) }
     var dragDelta by remember { mutableStateOf(Offset.Zero) }
     var autoScroll by remember { mutableFloatStateOf(0f) }
@@ -132,27 +132,46 @@ fun HomeScreen(store: Store) {
             ),
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.pointerInput(Unit) {
-                // Appui long : réglages. Appui long + glisser : déplacer l'icône.
+                // Tout est géré ici, en passe Initial (avant le défilement de la grille) :
+                // toucher = jouer, appui long = réglages, appui long + glisser = déplacer.
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val lp = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                    val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.hit(lp.position) }
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.hit(down.position) }
                         ?: return@awaitEachGesture
                     val key = hit.key as? String ?: return@awaitEachGesture
                     if (!isApp(key)) return@awaitEachGesture
 
+                    pressedKey = key
+                    var tapped = false
+                    var cancelled = false
+                    val waited = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val ch = ev.changes.firstOrNull { it.id == down.id }
+                            if (ch == null || ch.isConsumed) { cancelled = true; break }
+                            if (!ch.pressed) { ch.consume(); tapped = true; break }
+                            // Le doigt bouge : c'est un défilement, on laisse la grille le gérer.
+                            if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                cancelled = true; break
+                            }
+                        }
+                    }
+                    pressedKey = null
+                    if (tapped) { apps.find { it.pkg == key }?.let { play(it) }; return@awaitEachGesture }
+                    if (cancelled || waited != null) return@awaitEachGesture
+
+                    // Appui long atteint.
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     dragKey = key
-                    dragStart = hit.offset.toOffset()
+                    dragStart = (gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: hit).offset.toOffset()
                     dragDelta = Offset.Zero
                     var moved = false
                     val slop = 12.dp.toPx()
-                    lp.consume()
 
                     while (true) {
                         // Passe Initial : on consomme avant l'icône, pour qu'elle ne lance pas l'appli au relâchement.
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
-                        val ch = ev.changes.firstOrNull { it.id == lp.id } ?: break
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                         if (!ch.pressed) { ch.consume(); break }
                         dragDelta += ch.positionChange()
                         ch.consume()
@@ -214,7 +233,7 @@ fun HomeScreen(store: Store) {
                 val dragging = dragKey == c.pkg
                 LauncherIcon(
                     c,
-                    onClick = { play(c) },
+                    pressed = pressedKey == c.pkg,
                     modifier = if (dragging) Modifier
                         .zIndex(1f)
                         .graphicsLayer {
