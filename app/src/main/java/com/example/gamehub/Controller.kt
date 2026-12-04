@@ -25,8 +25,17 @@ object Controller {
     /** Remet tous les réglages d'une appli par défaut (quand on la retire de GameHub). */
     fun reset(pkg: String) {
         if (pkg.isEmpty() || !Shell.available()) return
+        Shell.run("appops", "reset", pkg)  // remet TOUS les AppOps de l'appli par défaut
         listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "RECORD_AUDIO", "RUN_IN_BACKGROUND").forEach { op(pkg, it, false) }
         Shell.run("cmd", "game", "mode", "standard", pkg)
+    }
+
+    /** État réel des AppOps qui nous concernent, tel que le système les voit. */
+    fun diagnose(pkg: String): String {
+        if (!Shell.available()) return "Shizuku non disponible"
+        val keys = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "TAKE_MEDIA_BUTTONS", "RECORD_AUDIO", "RUN_IN_BACKGROUND")
+        val out = Shell.run("appops", "get", pkg).lines().filter { l -> keys.any { l.contains(it) } }
+        return if (out.isEmpty()) "Tout est par défaut (aucun réglage modifié)" else out.joinToString("\n") { it.trim() }
     }
 
     /** Préparation avant lancement (hors thread UI). */

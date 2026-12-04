@@ -138,7 +138,7 @@ fun ShizukuBadge(state: ShizukuState, onClick: () -> Unit) {
 /** Détails de Shizuku, affichés dans une feuille quand on touche le badge. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ShizukuSheet(state: ShizukuState, onAuthorize: () -> Unit, onOpenShizuku: () -> Unit, onDismiss: () -> Unit) {
+fun ShizukuSheet(state: ShizukuState, onAuthorize: () -> Unit, onOpenShizuku: () -> Unit, onRepair: () -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
             Text(
@@ -162,7 +162,17 @@ fun ShizukuSheet(state: ShizukuState, onAuthorize: () -> Unit, onOpenShizuku: ()
             )
             Spacer(Modifier.height(16.dp))
             when (state) {
-                ShizukuState.READY -> {}
+                ShizukuState.READY -> {
+                    Text("Dépannage", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Une appli n'a plus de son ou se met en pause ? Remets ses réglages système à zéro.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = onRepair) { Text("Réparer une appli") }
+                }
                 ShizukuState.NO_PERMISSION -> Button(onClick = onAuthorize) { Text("Autoriser") }
                 ShizukuState.NOT_RUNNING -> Button(onClick = onOpenShizuku) { Text("Ouvrir Shizuku") }
             }

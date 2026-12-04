@@ -9,6 +9,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
@@ -101,6 +103,8 @@ fun HomeScreen(
     var picking by remember { mutableStateOf(false) }
     var showShizuku by remember { mutableStateOf(false) }
     var secureOpen by remember { mutableStateOf(false) }
+    var repairPicking by remember { mutableStateOf(false) }
+    var repairResult by remember { mutableStateOf<String?>(null) }
     var secureStatus by remember { mutableStateOf<String?>(null) }
     var secureRunning by remember { mutableStateOf(false) }
     var linkEdit by remember { mutableStateOf<LinkDraft?>(null) }
@@ -407,6 +411,7 @@ fun HomeScreen(
                 if (!Controller.open(ctx, "moe.shizuku.privileged.api"))
                     scope.launch { snackbar.showSnackbar("Shizuku n'est pas installé") }
             },
+            onRepair = { showShizuku = false; repairPicking = true },
             onDismiss = { showShizuku = false },
         )
     }
@@ -423,13 +428,50 @@ fun HomeScreen(
         )
     }
 
+    if (repairPicking) {
+        PickerDialog(
+            added = emptySet(),
+            title = "Réparer quelle appli ?",
+            showLink = false,
+            onAddLink = {},
+            onToggle = { app ->
+                repairPicking = false
+                scope.launch {
+                    val text = withContext(Dispatchers.IO) {
+                        val before = Controller.diagnose(app.pkg)
+                        Controller.reset(app.pkg)
+                        Shell.run("am", "force-stop", app.pkg)
+                        "${app.label}\n\nAvant :\n$before\n\nAprès :\n${Controller.diagnose(app.pkg)}"
+                    }
+                    repairResult = text
+                }
+            },
+            onDismiss = { repairPicking = false },
+        )
+    }
+
+    repairResult?.let { text ->
+        AlertDialog(
+            onDismissRequest = { repairResult = null },
+            title = { Text("Réparation terminée") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                    Spacer(Modifier.height(8.dp))
+                    Text("L'appli a été fermée. Relance-la et vérifie le son.", style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+            confirmButton = { TextButton(onClick = { repairResult = null }) { Text("OK") } },
+        )
+    }
+
     if (picking) {
         PickerDialog(
             added = apps.map { it.pkg }.toSet(),
             onToggle = { app ->
                 val existing = apps.firstOrNull { it.pkg == app.pkg }
                 if (existing != null) forget(existing)
-                else save(AppConfig(app.pkg, app.label))
+                else save(AppConfig(app.pkg, app.label, noAudioFocus = app.isGame))
             },
             onAddLink = { picking = false; linkEdit = LinkDraft(null, "", "") },
             onDismiss = { picking = false },

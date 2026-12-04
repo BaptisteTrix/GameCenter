@@ -145,7 +145,14 @@ fun LinkDialog(draft: LinkDraft, onSave: (name: String, url: String, browser: St
 /** Sélecteur plein écran : recherche, filtre « Jeux », ajout/retrait en un tap. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PickerDialog(added: Set<String>, onToggle: (InstalledApp) -> Unit, onAddLink: () -> Unit, onDismiss: () -> Unit) {
+fun PickerDialog(
+    added: Set<String>,
+    onToggle: (InstalledApp) -> Unit,
+    onAddLink: () -> Unit,
+    onDismiss: () -> Unit,
+    title: String = "Ajouter des applis",
+    showLink: Boolean = true,
+) {
     val ctx = LocalContext.current
     val installed by produceState<List<InstalledApp>?>(null) {
         value = withContext(Dispatchers.IO) { loadInstalledApps(ctx) }
@@ -157,13 +164,13 @@ fun PickerDialog(added: Set<String>, onToggle: (InstalledApp) -> Unit, onAddLink
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
                 TopAppBar(
-                    title = { Text("Ajouter des applis") },
+                    title = { Text(title) },
                     navigationIcon = {
                         IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Fermer") }
                     },
                     actions = { TextButton(onClick = onDismiss) { Text("Terminé") } },
                 )
-                ListItem(
+                if (showLink) ListItem(
                     headlineContent = { Text("Ajouter un lien web") },
                     supportingContent = { Text("Un site ou un jeu en ligne, ouvert dans Brave") },
                     leadingContent = { Icon(Icons.Rounded.Link, contentDescription = null) },
