@@ -107,6 +107,8 @@ fun HomeScreen(
     var repairResult by remember { mutableStateOf<String?>(null) }
     var secureStatus by remember { mutableStateOf<String?>(null) }
     var secureRunning by remember { mutableStateOf(false) }
+    var secureTitle by remember { mutableStateOf("Appliquer et sécuriser") }
+    var secureCleanup by remember { mutableStateOf(false) }
     var linkEdit by remember { mutableStateOf<LinkDraft?>(null) }
     LaunchedEffect(sharedLink) {
         if (sharedLink != null) { linkEdit = sharedLink; onSharedConsumed() }
@@ -148,7 +150,6 @@ fun HomeScreen(
     fun forget(c: AppConfig) {
         store.remove(c.pkg); refresh()
         store.addPendingReset(c.target)
-        scope.launch(Dispatchers.IO) { flushResets(store) }
     }
     fun save(c: AppConfig) {
         store.save(c); refresh()
@@ -162,10 +163,17 @@ fun HomeScreen(
     }
     fun isApp(key: Any): Boolean = key is String && apps.any { it.pkg == key }
 
-    fun runSecure() {
+    /**
+     * cleanup = false : « Appliquer et sécuriser » (réapplique tout, coupe toujours les options dev).
+     * cleanup = true  : après retrait d'une appli — remet seulement celle-ci par défaut, ne touche pas aux autres,
+     *                   et ne coupe les options dev que si c'est GameHub qui les a allumées.
+     */
+    fun runSecure(cleanup: Boolean = false) {
         if (secureRunning) return
         secureRunning = true
+        secureCleanup = cleanup
         scope.launch {
+            var enabledByUs = false
             try {
                 // 1. Autorisation unique (nécessite Shizuku une première fois).
                 if (!DevMode.hasPermission(ctx)) {
@@ -179,6 +187,7 @@ fun HomeScreen(
                 if (!Shell.available()) {
                     secureStatus = "Activation des options développeur…"
                     DevMode.set(ctx, true)
+                    enabledByUs = true
                     delay(1500)
                     if (Shell.state() == ShizukuState.NO_PERMISSION) {
                         try { Shizuku.requestPermission(1) } catch (_: Throwable) {}
@@ -199,18 +208,50 @@ fun HomeScreen(
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                     )
                 }
-                // 3. Application de tous les réglages.
-                secureStatus = "Application des réglages (${apps.size})…"
-                withContext(Dispatchers.IO) { flushResets(store); apps.forEach { Controller.apply(it) } }
+                // 3. Travail avec Shizuku.
+                if (cleanup) {
+                    secureStatus = "Remise à zéro de l'appli retirée…"
+                    withContext(Dispatchers.IO) { flushResets(store) }  // les autres applis ne sont pas touchées
+                } else {
+                    secureStatus = "Application des réglages (${apps.size})…"
+                    withContext(Dispatchers.IO) { flushResets(store); apps.forEach { Controller.apply(it) } }
+                }
                 // 4. Options développeur OFF.
-                secureStatus = "Désactivation des options développeur…"
-                delay(500)
-                DevMode.set(ctx, false)
-                secureStatus = "Terminé ✓ Réglages appliqués, options développeur coupées. Tu peux ouvrir ta banque."
+                if (!cleanup || enabledByUs) {
+                    secureStatus = "Désactivation des options développeur…"
+                    delay(500)
+                    DevMode.set(ctx, false)
+                }
+                secureStatus = if (cleanup) "Terminé ✓ L'appli retirée est remise à zéro, les autres sont inchangées."
+                    else "Terminé ✓ Réglages appliqués, options développeur coupées. Tu peux ouvrir ta banque."
             } catch (e: Throwable) {
                 secureStatus = "Erreur : ${e.message ?: e.javaClass.simpleName}"
             } finally {
                 secureRunning = false
+            }
+        }
+    }
+
+    /** Retire une appli : remise à zéro immédiate si Shizuku tourne, sinon assistant automatique, sinon différée. */
+    fun removeApp(c: AppConfig, withUndo: Boolean) {
+        forget(c)
+        when {
+            Shell.available() -> {
+                scope.launch(Dispatchers.IO) { flushResets(store) }
+                if (withUndo) scope.launch {
+                    val r = snackbar.showSnackbar("${c.label} retiré, réglages remis par défaut",
+                        actionLabel = "Annuler", duration = SnackbarDuration.Short)
+                    if (r == SnackbarResult.ActionPerformed) save(c)
+                }
+            }
+            DevMode.hasPermission(ctx) -> {
+                secureTitle = "Nettoyage de ${c.label}"
+                secureStatus = "Démarrage…"
+                secureOpen = true
+                runSecure(cleanup = true)
+            }
+            else -> scope.launch {
+                snackbar.showSnackbar("${c.label} retiré. Réglages remis par défaut au prochain démarrage de Shizuku.")
             }
         }
     }
@@ -225,7 +266,7 @@ fun HomeScreen(
             LargeTopAppBar(
                 title = { Text("GameHub") },
                 actions = {
-                    IconButton(onClick = { secureOpen = true }) {
+                    IconButton(onClick = { secureTitle = "Appliquer et sécuriser"; secureCleanup = false; secureOpen = true }) {
                         Icon(Icons.Rounded.Shield, contentDescription = "Appliquer et sécuriser")
                     }
                     ShizukuBadge(shizuku, onClick = { showShizuku = true })
@@ -379,15 +420,7 @@ fun HomeScreen(
             },
             onRemove = {
                 editing = null
-                forget(c)
-                scope.launch {
-                    val r = snackbar.showSnackbar(
-                        if (Shell.available()) "${c.label} retiré, réglages remis par défaut"
-                        else "${c.label} retiré. Réglages remis par défaut au prochain démarrage de Shizuku",
-                        actionLabel = "Annuler", duration = SnackbarDuration.Short,
-                    )
-                    if (r == SnackbarResult.ActionPerformed) save(c)
-                }
+                removeApp(c, withUndo = true)
             },
             onEditLink = { editing = null; linkEdit = LinkDraft(c, c.label, c.url) },
             onDismiss = { editing = null },
@@ -396,10 +429,11 @@ fun HomeScreen(
 
     if (secureOpen) {
         SecureDialog(
+            title = secureTitle,
             status = secureStatus,
             running = secureRunning,
-            onStart = ::runSecure,
-            onDismiss = { secureOpen = false; secureStatus = null },
+            onStart = { runSecure(secureCleanup) },
+            onDismiss = { secureOpen = false; secureStatus = null; secureTitle = "Appliquer et sécuriser"; secureCleanup = false },
         )
     }
 
@@ -470,7 +504,7 @@ fun HomeScreen(
             added = apps.map { it.pkg }.toSet(),
             onToggle = { app ->
                 val existing = apps.firstOrNull { it.pkg == app.pkg }
-                if (existing != null) forget(existing)
+                if (existing != null) removeApp(existing, withUndo = false)
                 else save(AppConfig(app.pkg, app.label, noAudioFocus = app.isGame))
             },
             onAddLink = { picking = false; linkEdit = LinkDraft(null, "", "") },

@@ -222,11 +222,11 @@ fun PickerDialog(
 
 /** Assistant « Appliquer et sécuriser » : options dev ON → Shizuku → réglages → options dev OFF. */
 @Composable
-fun SecureDialog(status: String?, running: Boolean, onStart: () -> Unit, onDismiss: () -> Unit) {
+fun SecureDialog(title: String, status: String?, running: Boolean, onStart: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = { if (!running) onDismiss() },
         icon = { Icon(Icons.Rounded.Shield, contentDescription = null) },
-        title = { Text("Appliquer et sécuriser") },
+        title = { Text(title) },
         text = {
             Column {
                 if (status == null) {
