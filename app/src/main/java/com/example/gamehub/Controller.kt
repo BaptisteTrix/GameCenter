@@ -27,7 +27,7 @@ object Controller {
         if (pkg.isEmpty() || !Shell.available()) return
         Shell.run("appops", "reset", pkg)  // remet TOUS les AppOps de l'appli par défaut
         listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "RECORD_AUDIO", "RUN_IN_BACKGROUND").forEach { op(pkg, it, false) }
-        Shell.run("cmd", "game", "mode", "standard", pkg)
+        Shell.run("cmd", "game", "reset", pkg)  // efface aussi tout réglage « mode jeu » posé par GameHub
     }
 
     /** État réel des AppOps qui nous concernent, tel que le système les voit. */
