@@ -60,4 +60,13 @@ class Store(ctx: Context) {
             .joinToString("|")).apply()
 
     fun remove(pkg: String) = sp.edit().remove(pkg).apply()
+
+    // Applis retirées dont les réglages système doivent encore être remis par défaut (Shizuku requis).
+    private val pendingSp = ctx.getSharedPreferences("pending_reset", Context.MODE_PRIVATE)
+    fun pendingResets(): Set<String> = pendingSp.getStringSet("pkgs", emptySet())!!.toSet()
+    fun addPendingReset(pkg: String) {
+        if (pkg.isNotEmpty()) pendingSp.edit().putStringSet("pkgs", pendingResets() + pkg).apply()
+    }
+    fun clearPendingReset(pkg: String) =
+        pendingSp.edit().putStringSet("pkgs", pendingResets() - pkg).apply()
 }

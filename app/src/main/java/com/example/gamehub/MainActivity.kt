@@ -73,6 +73,16 @@ class MainActivity : ComponentActivity() {
 }
 
 
+/** Remet par défaut les applis retirées, sauf si une appli ou un lien de la liste utilise encore ce paquet. */
+fun flushResets(store: Store) {
+    if (!Shell.available()) return
+    val inUse = store.load().map { it.target }.toSet()
+    store.pendingResets().forEach { pkg ->
+        if (pkg !in inUse) Controller.reset(pkg)
+        store.clearPendingReset(pkg)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -115,7 +125,11 @@ fun HomeScreen(
 
     // Suivi de l'état de Shizuku (démarrage / autorisation).
     LaunchedEffect(Unit) {
-        while (pollShizuku) { shizuku = Shell.state(); delay(2000) }
+        while (pollShizuku) {
+            shizuku = Shell.state()
+            if (shizuku == ShizukuState.READY) flushResets(store)
+            delay(2000)
+        }
     }
     // Défilement automatique quand on glisse une icône vers le haut ou le bas.
     LaunchedEffect(dragKey) {
@@ -126,6 +140,12 @@ fun HomeScreen(
     }
 
     fun refresh() { apps = store.load() }
+    /** Retire une appli et remet ses réglages système par défaut (tout de suite, ou dès que Shizuku tourne). */
+    fun forget(c: AppConfig) {
+        store.remove(c.pkg); refresh()
+        store.addPendingReset(c.target)
+        scope.launch(Dispatchers.IO) { flushResets(store) }
+    }
     fun save(c: AppConfig) {
         store.save(c); refresh()
         scope.launch(Dispatchers.IO) { Controller.apply(c) }
@@ -177,7 +197,7 @@ fun HomeScreen(
                 }
                 // 3. Application de tous les réglages.
                 secureStatus = "Application des réglages (${apps.size})…"
-                withContext(Dispatchers.IO) { apps.forEach { Controller.apply(it) } }
+                withContext(Dispatchers.IO) { flushResets(store); apps.forEach { Controller.apply(it) } }
                 // 4. Options développeur OFF.
                 secureStatus = "Désactivation des options développeur…"
                 delay(500)
@@ -355,10 +375,14 @@ fun HomeScreen(
             },
             onRemove = {
                 editing = null
-                store.remove(c.pkg); refresh()
+                forget(c)
                 scope.launch {
-                    val r = snackbar.showSnackbar("${c.label} retiré", actionLabel = "Annuler", duration = SnackbarDuration.Short)
-                    if (r == SnackbarResult.ActionPerformed) { store.save(c); refresh() }
+                    val r = snackbar.showSnackbar(
+                        if (Shell.available()) "${c.label} retiré, réglages remis par défaut"
+                        else "${c.label} retiré. Réglages remis par défaut au prochain démarrage de Shizuku",
+                        actionLabel = "Annuler", duration = SnackbarDuration.Short,
+                    )
+                    if (r == SnackbarResult.ActionPerformed) save(c)
                 }
             },
             onEditLink = { editing = null; linkEdit = LinkDraft(c, c.label, c.url) },
@@ -403,7 +427,8 @@ fun HomeScreen(
         PickerDialog(
             added = apps.map { it.pkg }.toSet(),
             onToggle = { app ->
-                if (apps.any { it.pkg == app.pkg }) { store.remove(app.pkg); refresh() }
+                val existing = apps.firstOrNull { it.pkg == app.pkg }
+                if (existing != null) forget(existing)
                 else save(AppConfig(app.pkg, app.label))
             },
             onAddLink = { picking = false; linkEdit = LinkDraft(null, "", "") },

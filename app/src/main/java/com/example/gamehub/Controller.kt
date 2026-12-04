@@ -22,6 +22,13 @@ object Controller {
         Shell.run("cmd", "game", "mode", c.gameMode, pkg)
     }
 
+    /** Remet tous les réglages d'une appli par défaut (quand on la retire de GameHub). */
+    fun reset(pkg: String) {
+        if (pkg.isEmpty() || !Shell.available()) return
+        listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "RECORD_AUDIO", "RUN_IN_BACKGROUND").forEach { op(pkg, it, false) }
+        Shell.run("cmd", "game", "mode", "standard", pkg)
+    }
+
     /** Préparation avant lancement (hors thread UI). */
     fun prepare(c: AppConfig) {
         apply(c)
