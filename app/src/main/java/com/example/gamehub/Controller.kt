@@ -10,37 +10,76 @@ object Controller {
     private fun op(pkg: String, op: String, deny: Boolean) =
         Shell.run("appops", "set", pkg, op, if (deny) "deny" else "default")
 
-    /** Applique les AppOps et le mode jeu. À appeler hors du thread UI. */
-    fun apply(c: AppConfig) {
+    private val OPS = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "RECORD_AUDIO", "RUN_IN_BACKGROUND")
+
+    private fun wants(c: AppConfig, op: String) = when (op) {
+        "PLAY_AUDIO" -> c.mute
+        "TAKE_AUDIO_FOCUS" -> c.noAudioFocus
+        "RECORD_AUDIO" -> c.blockMic
+        else -> c.restrictBackground
+    }
+
+    /**
+     * Applique la config. Réversible : GameHub ne touche à un réglage que s'il est activé, retient ce qu'il a
+     * modifié, et ne remet « par défaut » que ce qu'il avait lui-même modifié. Une appli sans réglage actif
+     * n'est jamais modifiée. À appeler hors du thread UI.
+     */
+    fun apply(store: Store, c: AppConfig) {
         val pkg = c.target  // pour un lien : le navigateur
         if (pkg.isEmpty() || !Shell.available()) return
-        op(pkg, "PLAY_AUDIO", c.mute)
-        op(pkg, "TAKE_AUDIO_FOCUS", c.noAudioFocus)
-        op(pkg, "RECORD_AUDIO", c.blockMic)
-        op(pkg, "RUN_IN_BACKGROUND", c.restrictBackground)
-        // Best-effort : dépend de la version d'Android / du constructeur.
-        Shell.run("cmd", "game", "mode", c.gameMode, pkg)
+        // Plusieurs éléments peuvent partager un paquet (liens → Brave) : un réglage reste actif si l'un d'eux le veut.
+        val users = store.load().filter { it.target == pkg }.ifEmpty { listOf(c) }
+        val applied = store.appliedOps(pkg).toMutableSet()
+        for (name in OPS) {
+            if (users.any { wants(it, name) }) { op(pkg, name, true); applied += name }
+            else if (name in applied) { op(pkg, name, false); applied -= name }
+        }
+        // Mode jeu : seulement s'il n'est pas « standard » (Best-effort, dépend du constructeur).
+        val mode = users.map { it.gameMode }.firstOrNull { it != "standard" }
+        if (mode != null) { Shell.run("cmd", "game", "mode", mode, pkg); applied += "GAME" }
+        else if ("GAME" in applied) { Shell.run("cmd", "game", "reset", pkg); applied -= "GAME" }
+        if (applied.isEmpty()) store.clearApplied(pkg) else store.setApplied(pkg, applied)
     }
 
-    /** Remet tous les réglages d'une appli par défaut (quand on la retire de GameHub). */
-    fun reset(pkg: String) {
+    /** Défait uniquement ce que GameHub avait modifié (quand on retire l'appli). */
+    fun reset(store: Store, pkg: String) {
         if (pkg.isEmpty() || !Shell.available()) return
-        Shell.run("appops", "reset", pkg)  // remet TOUS les AppOps de l'appli par défaut
-        listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "RECORD_AUDIO", "RUN_IN_BACKGROUND").forEach { op(pkg, it, false) }
-        Shell.run("cmd", "game", "reset", pkg)  // efface aussi tout réglage « mode jeu » posé par GameHub
+        if (store.hasAppliedRecord(pkg)) {
+            val applied = store.appliedOps(pkg)
+            OPS.filter { it in applied }.forEach { op(pkg, it, false) }
+            if ("GAME" in applied) Shell.run("cmd", "game", "reset", pkg)
+        } else {
+            // Ancienne version de GameHub (sans suivi) : on remet ses 4 réglages par défaut.
+            OPS.forEach { op(pkg, it, false) }
+        }
+        store.clearApplied(pkg)
     }
 
-    /** État réel des AppOps qui nous concernent, tel que le système les voit. */
+    /** Réparation manuelle : remet TOUS les AppOps de l'appli par défaut, quoi qu'il s'y trouve. */
+    fun forceReset(store: Store, pkg: String) {
+        if (pkg.isEmpty() || !Shell.available()) return
+        Shell.run("appops", "reset", pkg)
+        OPS.forEach { op(pkg, it, false) }
+        Shell.run("cmd", "game", "reset", pkg)
+        store.clearApplied(pkg)
+    }
+
+    /** État réel des AppOps qui nous concernent + ce que le système audio sait de l'appli. */
     fun diagnose(pkg: String): String {
         if (!Shell.available()) return "Shizuku non disponible"
         val keys = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "TAKE_MEDIA_BUTTONS", "RECORD_AUDIO", "RUN_IN_BACKGROUND")
-        val out = Shell.run("appops", "get", pkg).lines().filter { l -> keys.any { l.contains(it) } }
-        return if (out.isEmpty()) "Tout est par défaut (aucun réglage modifié)" else out.joinToString("\n") { it.trim() }
+        val ops = Shell.run("appops", "get", pkg).lines().filter { l -> keys.any { l.contains(it) } }
+            .joinToString("\n") { it.trim() }.ifEmpty { "Tout est par défaut (aucun réglage modifié)" }
+        val audio = Shell.run("dumpsys", "audio").lines()
+            .filter { it.contains(pkg, ignoreCase = true) }
+            .take(12).joinToString("\n") { it.trim().take(150) }
+            .ifEmpty { "(rien sur cette appli dans l'état audio du système)" }
+        return "$ops\n\nÉtat audio du système :\n$audio"
     }
 
     /** Préparation avant lancement (hors thread UI). */
-    fun prepare(c: AppConfig) {
-        apply(c)
+    fun prepare(store: Store, c: AppConfig) {
+        apply(store, c)
         if (c.dnd && Shell.available()) Shell.run("cmd", "notification", "set_dnd", "priority")
     }
 

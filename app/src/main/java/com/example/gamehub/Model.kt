@@ -61,6 +61,13 @@ class Store(ctx: Context) {
 
     fun remove(pkg: String) = sp.edit().remove(pkg).apply()
 
+    // Ce que GameHub a modifié, par paquet (ex. "PLAY_AUDIO", "GAME") : sert à défaire exactement ça, et rien d'autre.
+    private val appliedSp = ctx.getSharedPreferences("applied", Context.MODE_PRIVATE)
+    fun appliedOps(pkg: String): Set<String> = appliedSp.getStringSet(pkg, null)?.toSet() ?: emptySet()
+    fun hasAppliedRecord(pkg: String): Boolean = appliedSp.contains(pkg)
+    fun setApplied(pkg: String, ops: Set<String>) = appliedSp.edit().putStringSet(pkg, ops).apply()
+    fun clearApplied(pkg: String) = appliedSp.edit().remove(pkg).apply()
+
     // Applis retirées dont les réglages système doivent encore être remis par défaut (Shizuku requis).
     private val pendingSp = ctx.getSharedPreferences("pending_reset", Context.MODE_PRIVATE)
     fun pendingResets(): Set<String> = pendingSp.getStringSet("pkgs", emptySet())!!.toSet()

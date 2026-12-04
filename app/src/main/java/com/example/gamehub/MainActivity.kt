@@ -80,7 +80,7 @@ fun flushResets(store: Store) {
     if (!Shell.available()) return
     val inUse = store.load().map { it.target }.toSet()
     store.pendingResets().forEach { pkg ->
-        if (pkg !in inUse) Controller.reset(pkg)
+        if (pkg !in inUse) Controller.reset(store, pkg)
         store.clearPendingReset(pkg)
     }
 }
@@ -153,11 +153,11 @@ fun HomeScreen(
     }
     fun save(c: AppConfig) {
         store.save(c); refresh()
-        scope.launch(Dispatchers.IO) { Controller.apply(c) }
+        scope.launch(Dispatchers.IO) { Controller.apply(store, c) }
     }
     fun play(c: AppConfig) {
         scope.launch {
-            withContext(Dispatchers.IO) { Controller.prepare(c) }
+            withContext(Dispatchers.IO) { Controller.prepare(store, c) }
             if (!Controller.open(ctx, c)) snackbar.showSnackbar("Impossible de lancer ${c.label}")
         }
     }
@@ -214,7 +214,7 @@ fun HomeScreen(
                     withContext(Dispatchers.IO) { flushResets(store) }  // les autres applis ne sont pas touchées
                 } else {
                     secureStatus = "Application des réglages (${apps.size})…"
-                    withContext(Dispatchers.IO) { flushResets(store); apps.forEach { Controller.apply(it) } }
+                    withContext(Dispatchers.IO) { flushResets(store); apps.forEach { Controller.apply(store, it) } }
                 }
                 // 4. Options développeur OFF.
                 if (!cleanup || enabledByUs) {
@@ -473,7 +473,7 @@ fun HomeScreen(
                 scope.launch {
                     val text = withContext(Dispatchers.IO) {
                         val before = Controller.diagnose(app.pkg)
-                        Controller.reset(app.pkg)
+                        Controller.forceReset(store, app.pkg)
                         Shell.run("am", "force-stop", app.pkg)
                         "${app.label}\n\nAvant :\n$before\n\nAprès :\n${Controller.diagnose(app.pkg)}"
                     }
