@@ -15,7 +15,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -25,7 +25,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -57,7 +59,13 @@ class MainActivity : ComponentActivity() {
         val store = Store(this)
         if (savedInstanceState == null) shared = parseShare(intent)
         setContent {
-            GameHubTheme { HomeScreen(store, sharedLink = shared, onSharedConsumed = { shared = null }) }
+            GameHubTheme {
+                var splash by rememberSaveable { mutableStateOf(true) }
+                Box(Modifier.fillMaxSize()) {
+                    HomeScreen(store, sharedLink = shared, onSharedConsumed = { shared = null })
+                    if (splash) SplashOverlay(onFinished = { splash = false })
+                }
+            }
         }
     }
 
@@ -114,6 +122,9 @@ fun HomeScreen(
         if (sharedLink != null) { linkEdit = sharedLink; onSharedConsumed() }
     }
     var shizuku by remember { mutableStateOf(Shell.state()) }
+    // Animation d'entrée des icônes : seulement pendant les premières secondes.
+    var intro by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { delay(2500); intro = false }
 
     // Glisser-déposer
     val gridState = rememberLazyGridState()
@@ -261,10 +272,14 @@ fun HomeScreen(
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.appBackground().nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = Color.Transparent,
         topBar = {
             LargeTopAppBar(
-                title = { Text("GameHub") },
+                title = { Text("GameHub", fontWeight = FontWeight.ExtraBold) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent, scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
                 actions = {
                     IconButton(onClick = { secureTitle = "Appliquer et sécuriser"; secureCleanup = false; secureOpen = true }) {
                         Icon(Icons.Rounded.Shield, contentDescription = "Appliquer et sécuriser")
@@ -277,6 +292,8 @@ fun HomeScreen(
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { picking = true },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                 text = { Text("Ajouter") },
             )
@@ -381,7 +398,7 @@ fun HomeScreen(
                 Text("Aucun résultat pour « $query »", Modifier.padding(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            items(shown, key = { it.pkg }) { c ->
+            itemsIndexed(shown, key = { _, c -> c.pkg }) { index, c ->
                 val dragging = dragKey == c.pkg
                 DisposableEffect(c.pkg) { onDispose { bounds.remove(c.pkg) } }
                 val measure = Modifier.onGloballyPositioned {
@@ -390,6 +407,7 @@ fun HomeScreen(
                 LauncherIcon(
                     c,
                     pressed = pressedKey == c.pkg,
+                    enterIndex = if (intro) index else -1,
                     modifier = if (dragging) Modifier
                         .zIndex(1f)
                         .then(measure)

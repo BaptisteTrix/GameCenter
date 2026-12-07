@@ -1,11 +1,18 @@
 package com.example.gamehub
 
 import android.content.Context
-import android.os.Build
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -33,17 +40,141 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private val DarkColors = darkColorScheme(
+    primary = Color(0xFF9D8CFF), onPrimary = Color(0xFF1F1259),
+    primaryContainer = Color(0xFF3A2D8C), onPrimaryContainer = Color(0xFFE5DEFF),
+    secondary = Color(0xFF4DDCEB), onSecondary = Color(0xFF00363C),
+    secondaryContainer = Color(0xFF004F57), onSecondaryContainer = Color(0xFFA6F0FA),
+    tertiary = Color(0xFFFF8FD0), onTertiary = Color(0xFF540B3B),
+    tertiaryContainer = Color(0xFF722A55), onTertiaryContainer = Color(0xFFFFD8EC),
+    background = Color(0xFF0D0A1A), onBackground = Color(0xFFE8E3F7),
+    surface = Color(0xFF141026), onSurface = Color(0xFFE8E3F7),
+    surfaceVariant = Color(0xFF2A2442), onSurfaceVariant = Color(0xFFC9C2E0),
+    surfaceContainer = Color(0xFF1B1633), surfaceContainerHigh = Color(0xFF241E3E),
+    surfaceContainerHighest = Color(0xFF2E2849),
+)
+
+private val LightColors = lightColorScheme(
+    primary = Color(0xFF5B4BDB), onPrimary = Color.White,
+    primaryContainer = Color(0xFFE4DFFF), onPrimaryContainer = Color(0xFF1B0F6B),
+    secondary = Color(0xFF00838F), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFC4F3F8), onSecondaryContainer = Color(0xFF002F34),
+    tertiary = Color(0xFFB02F7F), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFFD8EC), onTertiaryContainer = Color(0xFF3D0029),
+    background = Color(0xFFF7F5FF), onBackground = Color(0xFF1B1830),
+    surface = Color(0xFFFBF9FF), onSurface = Color(0xFF1B1830),
+    surfaceVariant = Color(0xFFE6E1F5), onSurfaceVariant = Color(0xFF48435E),
+    surfaceContainer = Color(0xFFEFEBFB), surfaceContainerHigh = Color(0xFFE9E4F8),
+    surfaceContainerHighest = Color(0xFFE2DDF3),
+)
+
+private val GameShapes = Shapes(
+    small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(26.dp), extraLarge = RoundedCornerShape(32.dp),
+)
+
 @Composable
 fun GameHubTheme(content: @Composable () -> Unit) {
-    val ctx = LocalContext.current
     val dark = isSystemInDarkTheme()
-    val scheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
+    MaterialTheme(
+        colorScheme = if (dark) DarkColors else LightColors,
+        shapes = GameShapes,
+        content = content,
+    )
+}
+
+/** Fond dégradé de l'appli (halos violet et cyan sur la couleur de fond). */
+@Composable
+fun Modifier.appBackground(): Modifier {
+    val c = MaterialTheme.colorScheme
+    return this.background(c.background).background(
+        Brush.verticalGradient(
+            listOf(c.primary.copy(alpha = 0.18f), Color.Transparent, c.secondary.copy(alpha = 0.08f)),
+        )
+    )
+}
+
+/**
+ * Écran de démarrage animé : halo qui pulse, logo qui apparaît en ressort, titre qui monte,
+ * puis fondu vers l'appli. [onFinished] est appelé quand l'overlay peut être retiré.
+ */
+@Composable
+fun SplashOverlay(onFinished: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val logo = remember { Animatable(0f) }
+    val title = remember { Animatable(0f) }
+    val overlay = remember { Animatable(1f) }
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val halo by pulse.animateFloat(
+        0.85f, 1.25f,
+        infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "halo",
+    )
+    val spin by pulse.animateFloat(
+        0f, 360f, infiniteRepeatable(tween(3000, easing = LinearEasing)), label = "spin",
+    )
+    LaunchedEffect(Unit) {
+        logo.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 180f))
+        title.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
+        delay(550)
+        overlay.animateTo(0f, tween(450))
+        onFinished()
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    Box(
+        Modifier.fillMaxSize().graphicsLayer { alpha = overlay.value }
+            .background(c.background)
+            .background(Brush.radialGradient(listOf(c.primary.copy(alpha = 0.35f), Color.Transparent)))
+            // Absorbe les touches pendant l'animation.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(180.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(150.dp)
+                        .graphicsLayer { scaleX = halo * logo.value; scaleY = halo * logo.value; alpha = 0.55f }
+                        .background(
+                            Brush.radialGradient(listOf(c.secondary.copy(alpha = 0.7f), Color.Transparent)),
+                            CircleShape,
+                        )
+                )
+                Box(
+                    Modifier.size(128.dp)
+                        .graphicsLayer { rotationZ = spin; alpha = logo.value }
+                        .border(3.dp, Brush.sweepGradient(listOf(c.primary, c.secondary, Color.Transparent, c.primary)), CircleShape)
+                )
+                Box(
+                    Modifier.size(104.dp)
+                        .graphicsLayer {
+                            scaleX = logo.value; scaleY = logo.value
+                            rotationZ = (1f - logo.value) * -40f
+                            alpha = logo.value.coerceIn(0f, 1f)
+                        }
+                        .background(Brush.linearGradient(listOf(c.primary, c.tertiary)), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.SportsEsports, null, Modifier.size(58.dp), tint = Color.White)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "GameHub",
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp,
+                    brush = Brush.horizontalGradient(listOf(c.primary, c.secondary)),
+                ),
+                modifier = Modifier.graphicsLayer {
+                    alpha = title.value
+                    translationY = (1f - title.value) * 40f
+                },
+            )
+            Text(
+                "Tes jeux, au même endroit",
+                style = MaterialTheme.typography.bodyMedium,
+                color = c.onSurfaceVariant,
+                modifier = Modifier.graphicsLayer { alpha = title.value },
+            )
+        }
+    }
 }
 
 /** Cache mémoire des icônes d'applis. */
@@ -112,6 +243,8 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
         singleLine = true,
         shape = CircleShape,
         colors = TextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
             disabledIndicatorColor = Color.Transparent,
@@ -181,16 +314,32 @@ fun ShizukuSheet(state: ShizukuState, onAuthorize: () -> Unit, onOpenShizuku: ()
 }
 
 @Composable
-fun LauncherIcon(c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier) {
+fun LauncherIcon(c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier, enterIndex: Int = -1) {
     val scale by animateFloatAsState(if (pressed) 0.9f else 1f, label = "press")
+    // Entrée au démarrage : les icônes apparaissent l'une après l'autre (enterIndex < 0 = pas d'animation).
+    val enter = remember { Animatable(if (enterIndex >= 0) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (enterIndex >= 0) {
+            delay(450L + enterIndex.coerceAtMost(20) * 45L)
+            enter.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 260f))
+        }
+    }
     Column(
         modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .graphicsLayer {
+                val e = enter.value
+                scaleX = scale * (0.6f + 0.4f * e); scaleY = scale * (0.6f + 0.4f * e)
+                alpha = e.coerceIn(0f, 1f)
+                translationY = (1f - e) * 36f
+            }
             .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box {
-            ItemIcon(c, 58.dp)
+            Box(
+                Modifier.shadow(if (pressed) 2.dp else 8.dp, RoundedCornerShape(15.dp), clip = false,
+                    ambientColor = MaterialTheme.colorScheme.primary, spotColor = MaterialTheme.colorScheme.primary)
+            ) { ItemIcon(c, 58.dp) }
             if (c.mute) Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.errorContainer,
@@ -242,9 +391,11 @@ fun EmptyState(modifier: Modifier = Modifier) {
         modifier.fillMaxWidth().padding(vertical = 64.dp, horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        val bob = rememberInfiniteTransition(label = "bob")
+        val dy by bob.animateFloat(-8f, 8f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "dy")
         Icon(
             Icons.Rounded.SportsEsports, contentDescription = null,
-            modifier = Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(80.dp).graphicsLayer { translationY = dy }, tint = MaterialTheme.colorScheme.primary,
         )
         Spacer(Modifier.height(16.dp))
         Text("Aucune appli pour l'instant", style = MaterialTheme.typography.titleMedium)
