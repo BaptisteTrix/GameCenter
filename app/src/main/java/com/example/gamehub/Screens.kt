@@ -198,6 +198,15 @@ fun PickerDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    val toAdd = shown.filter { it.pkg !in added }
+                    if (toAdd.isNotEmpty()) FilledTonalButton(
+                        onClick = { toAdd.forEach(onToggle) },
+                        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.DoneAll, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (gamesOnly) "Tout ajouter (${toAdd.size} jeux)" else "Tout ajouter (${toAdd.size})")
+                    }
                     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                         items(shown, key = { it.pkg }) { app ->
                             val isAdded = app.pkg in added
