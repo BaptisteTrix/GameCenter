@@ -10,6 +10,23 @@ object Controller {
     private fun op(pkg: String, op: String, deny: Boolean) =
         Shell.run("appops", "set", pkg, op, if (deny) "deny" else "default")
 
+    /** UID Android d'un paquet (pour la règle réseau de secours). */
+    private fun uidOf(pkg: String): String? =
+        Regex("""uid:(\d+)""").find(Shell.run("cmd", "package", "list", "packages", "-U", pkg))?.groupValues?.get(1)
+
+    /**
+     * Coupe / rétablit tout accès réseau (Wi-Fi et données) d'une appli. Android 13+ : pare-feu système.
+     * Sinon, ou si la commande échoue : liste noire « économiseur de données » (données mobiles seulement).
+     */
+    private fun setNetworkBlocked(pkg: String, block: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val out = Shell.run("cmd", "connectivity", "set-package-networking-enabled", (!block).toString(), pkg)
+            if (!out.contains("Exception", true) && !out.contains("Unknown", true) && !out.contains("Error", true)) return
+        }
+        val uid = uidOf(pkg) ?: return
+        Shell.run("cmd", "netpolicy", if (block) "add" else "remove", "restrict-background-blacklist", uid)
+    }
+
     private val OPS = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "RECORD_AUDIO", "RUN_IN_BACKGROUND")
 
     private fun wants(c: AppConfig, op: String) = when (op) {
@@ -38,6 +55,10 @@ object Controller {
         val mode = users.map { it.gameMode }.firstOrNull { it != "standard" }
         if (mode != null) { Shell.run("cmd", "game", "mode", mode, pkg); applied += "GAME" }
         else if ("GAME" in applied) { Shell.run("cmd", "game", "reset", pkg); applied -= "GAME" }
+        // Réseau : jamais pour un lien (ce serait couper tout le navigateur).
+        val blockNet = !c.isLink && users.any { it.blockNet && !it.isLink }
+        if (blockNet) { setNetworkBlocked(pkg, true); applied += "NET" }
+        else if ("NET" in applied) { setNetworkBlocked(pkg, false); applied -= "NET" }
         if (applied.isEmpty()) store.clearApplied(pkg) else store.setApplied(pkg, applied)
     }
 
@@ -48,6 +69,7 @@ object Controller {
             val applied = store.appliedOps(pkg)
             OPS.filter { it in applied }.forEach { op(pkg, it, false) }
             if ("GAME" in applied) Shell.run("cmd", "game", "reset", pkg)
+            if ("NET" in applied) setNetworkBlocked(pkg, false)
         } else {
             // Ancienne version de GameHub (sans suivi) : on remet ses 4 réglages par défaut.
             OPS.forEach { op(pkg, it, false) }
@@ -61,6 +83,7 @@ object Controller {
         Shell.run("appops", "reset", pkg)
         OPS.forEach { op(pkg, it, false) }
         Shell.run("cmd", "game", "reset", pkg)
+        setNetworkBlocked(pkg, false)
         store.clearApplied(pkg)
     }
 

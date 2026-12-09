@@ -327,6 +327,12 @@ fun SettingsSheet(
             SettingRow(Icons.Rounded.DoNotDisturbOn, "Ne pas déranger",
                 "Activé au lancement, désactivé avec « Arrêter »", c.dnd) { onChange(c.copy(dnd = it)) }
 
+            if (!c.isLink) {
+                SectionTitle("Réseau")
+                SettingRow(Icons.Rounded.WifiOff, "Couper Internet (plus de pubs)",
+                    "Bloque le Wi-Fi et les données de cette appli. Les jeux en ligne ne marcheront plus.", c.blockNet) { onChange(c.copy(blockNet = it)) }
+            }
+
             SectionTitle("Mode jeu")
             val modes = listOf("standard" to "Standard", "performance" to "Perf.", "battery" to "Batterie")
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
