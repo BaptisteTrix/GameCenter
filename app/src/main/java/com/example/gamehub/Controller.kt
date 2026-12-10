@@ -14,17 +14,38 @@ object Controller {
     private fun uidOf(pkg: String): String? =
         Regex("""uid:(\d+)""").find(Shell.run("cmd", "package", "list", "packages", "-U", pkg))?.groupValues?.get(1)
 
+    /** État réseau de l'appli tel que le système le rapporte (pour vérifier que le blocage est réel). */
+    fun networkState(pkg: String): String {
+        val sb = StringBuilder()
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            sb.append("Pare-feu : ").append(Shell.run("cmd", "connectivity", "get-package-networking-enabled", pkg).trim().take(120)).append('\n')
+        val uid = uidOf(pkg)
+        sb.append("UID : ").append(uid ?: "?").append('\n')
+        if (uid != null) sb.append("Liste noire données : ")
+            .append(if (Shell.run("cmd", "netpolicy", "list", "restrict-background-blacklist").contains(uid)) "oui" else "non")
+        return sb.toString().trim()
+    }
+
+    /** Vrai si le pare-feu système indique que le réseau de l'appli est bien coupé. */
+    private fun firewallBlocked(pkg: String): Boolean =
+        Shell.run("cmd", "connectivity", "get-package-networking-enabled", pkg).contains("false", true)
+
     /**
-     * Coupe / rétablit tout accès réseau (Wi-Fi et données) d'une appli. Android 13+ : pare-feu système.
-     * Sinon, ou si la commande échoue : liste noire « économiseur de données » (données mobiles seulement).
+     * Coupe / rétablit tout accès réseau d'une appli. Android 13+ : pare-feu système, puis on VÉRIFIE ;
+     * si le système n'a pas pris la règle (ou avant Android 13), liste noire « économiseur de données »
+     * (données mobiles seulement, pas le Wi-Fi). Renvoie vrai si le pare-feu complet est actif.
      */
-    private fun setNetworkBlocked(pkg: String, block: Boolean) {
+    private fun setNetworkBlocked(pkg: String, block: Boolean): Boolean {
+        var firewall = false
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            val out = Shell.run("cmd", "connectivity", "set-package-networking-enabled", (!block).toString(), pkg)
-            if (!out.contains("Exception", true) && !out.contains("Unknown", true) && !out.contains("Error", true)) return
+            Shell.run("cmd", "connectivity", "set-package-networking-enabled", (!block).toString(), pkg)
+            firewall = firewallBlocked(pkg) == block
         }
-        val uid = uidOf(pkg) ?: return
-        Shell.run("cmd", "netpolicy", if (block) "add" else "remove", "restrict-background-blacklist", uid)
+        // Si le pare-feu n'a pas fonctionné, ou pour rétablir : on s'occupe aussi de la liste noire.
+        if (!firewall || !block) uidOf(pkg)?.let { uid ->
+            Shell.run("cmd", "netpolicy", if (block) "add" else "remove", "restrict-background-blacklist", uid)
+        }
+        return firewall
     }
 
     private val OPS = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "RECORD_AUDIO", "RUN_IN_BACKGROUND")
@@ -97,7 +118,7 @@ object Controller {
             .filter { it.contains(pkg, ignoreCase = true) }
             .take(12).joinToString("\n") { it.trim().take(150) }
             .ifEmpty { "(rien sur cette appli dans l'état audio du système)" }
-        return "$ops\n\nÉtat audio du système :\n$audio"
+        return "$ops\n\nRéseau :\n${networkState(pkg)}\n\nÉtat audio du système :\n$audio"
     }
 
     /** Préparation avant lancement (hors thread UI). */
