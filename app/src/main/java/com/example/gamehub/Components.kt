@@ -314,7 +314,10 @@ fun ShizukuSheet(state: ShizukuState, onAuthorize: () -> Unit, onOpenShizuku: ()
 }
 
 @Composable
-fun LauncherIcon(c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier, enterIndex: Int = -1) {
+fun LauncherIcon(
+    c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier, enterIndex: Int = -1,
+    selecting: Boolean = false, selected: Boolean = false,
+) {
     val scale by animateFloatAsState(if (pressed) 0.9f else 1f, label = "press")
     // Entrée au démarrage : les icônes apparaissent l'une après l'autre (enterIndex < 0 = pas d'animation).
     val enter = remember { Animatable(if (enterIndex >= 0) 0f else 1f) }
@@ -332,6 +335,8 @@ fun LauncherIcon(c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier, 
                 alpha = e.coerceIn(0f, 1f)
                 translationY = (1f - e) * 36f
             }
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
             .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -340,6 +345,22 @@ fun LauncherIcon(c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier, 
                 Modifier.shadow(if (pressed) 2.dp else 8.dp, RoundedCornerShape(15.dp), clip = false,
                     ambientColor = MaterialTheme.colorScheme.primary, spotColor = MaterialTheme.colorScheme.primary)
             ) { ItemIcon(c, 58.dp) }
+            if (selecting) Surface(
+                shape = CircleShape,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.TopStart).offset(x = (-6).dp, y = (-6).dp).size(22.dp),
+            ) {
+                Icon(if (selected) Icons.Rounded.Check else Icons.Rounded.RadioButtonUnchecked, null, Modifier.padding(3.dp))
+            }
+            if (c.blockNet && !selecting) Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 6.dp).size(22.dp),
+            ) {
+                Icon(Icons.Rounded.WifiOff, contentDescription = "Hors ligne", modifier = Modifier.padding(4.dp))
+            }
             if (c.mute) Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.errorContainer,

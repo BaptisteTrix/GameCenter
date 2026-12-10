@@ -3,7 +3,9 @@ package com.example.gamehub
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.material.icons.rounded.*
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -130,6 +132,10 @@ fun HomeScreen(
     val gridState = rememberLazyGridState()
     var dragKey by remember { mutableStateOf<String?>(null) }
     var pressedKey by remember { mutableStateOf<String?>(null) }
+    // Mode sélection multiple (couper le son / Internet en lot).
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    BackHandler(enabled = selecting) { selecting = false; selected = emptySet() }
     // Position réelle de chaque icône à l'écran (coordonnées racine), mesurée au placement.
     val bounds = remember { mutableStateMapOf<String, Rect>() }
     var gridOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -157,6 +163,20 @@ fun HomeScreen(
     }
 
     fun refresh() { apps = store.load() }
+    /** Applique un réglage à toutes les applis sélectionnées : tout activer, ou tout désactiver si déjà actif partout. */
+    fun bulk(netOnly: Boolean) {
+        val targets = apps.filter { it.pkg in selected && !(netOnly && it.isLink) }
+        if (targets.isEmpty()) return
+        val enable = targets.any { if (netOnly) !it.blockNet else !it.mute }
+        val updated = targets.map { if (netOnly) it.copy(blockNet = enable) else it.copy(mute = enable) }
+        updated.forEach { store.save(it) }
+        refresh()
+        scope.launch(Dispatchers.IO) { updated.forEach { Controller.apply(store, it) } }
+        scope.launch {
+            val what = if (netOnly) (if (enable) "Internet coupé" else "Internet rétabli") else (if (enable) "Son coupé" else "Son rétabli")
+            snackbar.showSnackbar("$what pour ${updated.size} élément${if (updated.size > 1) "s" else ""}")
+        }
+    }
     /** Retire une appli et remet ses réglages système par défaut (tout de suite, ou dès que Shizuku tourne). */
     fun forget(c: AppConfig) {
         store.remove(c.pkg); refresh()
@@ -276,21 +296,57 @@ fun HomeScreen(
         containerColor = Color.Transparent,
         topBar = {
             LargeTopAppBar(
-                title = { Text("GameHub", fontWeight = FontWeight.ExtraBold) },
+                title = {
+                    Text(if (selecting) "${selected.size} sélectionnée${if (selected.size > 1) "s" else ""}" else "GameHub",
+                        fontWeight = FontWeight.ExtraBold)
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent, scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
                 actions = {
-                    IconButton(onClick = { secureTitle = "Appliquer et sécuriser"; secureCleanup = false; secureOpen = true }) {
-                        Icon(Icons.Rounded.Shield, contentDescription = "Appliquer et sécuriser")
+                    if (selecting) {
+                        IconButton(onClick = { selected = shown.map { it.pkg }.toSet() }) {
+                            Icon(Icons.Rounded.SelectAll, contentDescription = "Tout sélectionner")
+                        }
+                        IconButton(onClick = { selecting = false; selected = emptySet() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Quitter la sélection")
+                        }
+                    } else {
+                        IconButton(onClick = { selecting = true; selected = emptySet() }) {
+                            Icon(Icons.Rounded.Checklist, contentDescription = "Sélectionner plusieurs")
+                        }
+                        IconButton(onClick = { secureTitle = "Appliquer et sécuriser"; secureCleanup = false; secureOpen = true }) {
+                            Icon(Icons.Rounded.Shield, contentDescription = "Appliquer et sécuriser")
+                        }
+                        ShizukuBadge(shizuku, onClick = { showShizuku = true })
                     }
-                    ShizukuBadge(shizuku, onClick = { showShizuku = true })
                 },
                 scrollBehavior = scrollBehavior,
             )
         },
+        bottomBar = {
+            if (selecting) Surface(tonalElevation = 6.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                val sel = apps.filter { it.pkg in selected }
+                val allMuted = sel.isNotEmpty() && sel.all { it.mute }
+                val netSel = sel.filter { !it.isLink }
+                val allNet = netSel.isNotEmpty() && netSel.all { it.blockNet }
+                Row(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Button(onClick = { bulk(netOnly = false) }, enabled = sel.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                        Icon(if (allMuted) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp)); Text(if (allMuted) "Remettre le son" else "Couper le son")
+                    }
+                    Button(onClick = { bulk(netOnly = true) }, enabled = netSel.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                        Icon(if (allNet) Icons.Rounded.Wifi else Icons.Rounded.WifiOff, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp)); Text(if (allNet) "Rétablir Internet" else "Couper Internet")
+                    }
+                }
+            }
+        },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (!selecting) ExtendedFloatingActionButton(
                 onClick = { picking = true },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -335,7 +391,23 @@ fun HomeScreen(
                         }
                     }
                     pressedKey = null
-                    if (tapped) { apps.find { it.pkg == key }?.let { play(it) }; return@awaitEachGesture }
+                    if (tapped) {
+                        if (selecting) selected = if (key in selected) selected - key else selected + key
+                        else apps.find { it.pkg == key }?.let { play(it) }
+                        return@awaitEachGesture
+                    }
+                    // En mode sélection : un appui long coche l'élément, sans réglages ni déplacement.
+                    if (!cancelled && waited == null && selecting) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        selected = selected + key
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            ch.consume()
+                            if (!ch.pressed) break
+                        }
+                        return@awaitEachGesture
+                    }
                     if (cancelled || waited != null) return@awaitEachGesture
 
                     // Appui long atteint.
@@ -407,6 +479,7 @@ fun HomeScreen(
                 LauncherIcon(
                     c,
                     pressed = pressedKey == c.pkg,
+                    selecting = selecting, selected = c.pkg in selected,
                     enterIndex = if (intro) index else -1,
                     modifier = if (dragging) Modifier
                         .zIndex(1f)
