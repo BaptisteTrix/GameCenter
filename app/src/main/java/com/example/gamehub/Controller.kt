@@ -28,7 +28,7 @@ object Controller {
 
     /** Vrai si le pare-feu système indique que le réseau de l'appli est bien coupé. */
     private fun firewallBlocked(pkg: String): Boolean =
-        Shell.run("cmd", "connectivity", "get-package-networking-enabled", pkg).contains("false", true)
+        Shell.run("cmd", "connectivity", "get-package-networking-enabled", pkg).contains(":deny", true)
 
     /**
      * Coupe / rétablit tout accès réseau d'une appli. Android 13+ : pare-feu système, puis on VÉRIFIE ;
@@ -39,7 +39,7 @@ object Controller {
         var firewall = false
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             Shell.run("cmd", "connectivity", "set-package-networking-enabled", (!block).toString(), pkg)
-            firewall = firewallBlocked(pkg) == block
+            firewall = firewallBlocked(pkg) == block  // sortie du type « pkg:deny » ou « pkg:allow »
         }
         // Si le pare-feu n'a pas fonctionné, ou pour rétablir : on s'occupe aussi de la liste noire.
         if (!firewall || !block) uidOf(pkg)?.let { uid ->
