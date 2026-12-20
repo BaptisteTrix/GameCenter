@@ -106,6 +106,7 @@ fun HomeScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
+    var updateOpen by remember { mutableStateOf(false) }
     var showShizuku by remember { mutableStateOf(false) }
     var secureOpen by remember { mutableStateOf(false) }
     var repairPicking by remember { mutableStateOf(false) }
@@ -379,7 +380,7 @@ fun HomeScreen(
             },
         ) {
             item(key = "__overview", span = full) {
-                LibraryOverview(apps)
+                LibraryOverview(apps, onUpdate = { updateOpen = true })
             }
             if (apps.isNotEmpty()) {
                 item(key = "__search", span = full) {
@@ -518,6 +519,8 @@ fun HomeScreen(
         )
     }
 
+    if (updateOpen) UpdateDialog(onDismiss = { updateOpen = false })
+
     if (picking) {
         PickerDialog(
             added = apps.map { it.pkg }.toSet(),
@@ -525,6 +528,19 @@ fun HomeScreen(
                 val existing = apps.firstOrNull { it.pkg == app.pkg }
                 if (existing != null) removeApp(existing, withUndo = false)
                 else save(AppConfig(app.pkg, app.label, noAudioFocus = app.isGame))
+            },
+            onAddAll = { selected ->
+                val newConfigs = unselectedApps(selected, apps.map { it.pkg }.toSet()).map {
+                    AppConfig(it.pkg, it.label, noAudioFocus = it.isGame)
+                }
+                newConfigs.forEach { store.save(it) }
+                refresh()
+                scope.launch(Dispatchers.IO) {
+                    // Les réglages sont appliqués en série, comme pour un ajout individuel.
+                    newConfigs.forEach { config ->
+                        store.load().firstOrNull { it.pkg == config.pkg }?.let { Controller.apply(store, it) }
+                    }
+                }
             },
             onAddLink = { picking = false; linkEdit = LinkDraft(null, "", "") },
             onDismiss = { picking = false },

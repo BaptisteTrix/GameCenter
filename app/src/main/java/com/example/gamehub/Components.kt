@@ -131,7 +131,7 @@ fun Modifier.arenaBackdrop(): Modifier = drawBehind {
 }
 
 @Composable
-fun LibraryOverview(apps: List<AppConfig>) {
+fun LibraryOverview(apps: List<AppConfig>, onUpdate: () -> Unit) {
     val links = apps.count { it.isLink }
     val installed = apps.size - links
     val summary = buildList {
@@ -152,6 +152,12 @@ fun LibraryOverview(apps: List<AppConfig>) {
             Text("Ma bibliothèque", style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(4.dp))
             Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            TextButton(onClick = onUpdate, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)) {
+                Icon(Icons.Rounded.SystemUpdate, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Mettre à jour")
+            }
         }
         Box(
             Modifier.size(60.dp).clip(RoundedCornerShape(20.dp))

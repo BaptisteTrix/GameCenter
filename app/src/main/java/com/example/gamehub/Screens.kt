@@ -38,6 +38,12 @@ import kotlinx.coroutines.withContext
 
 data class InstalledApp(val pkg: String, val label: String, val isGame: Boolean)
 
+internal fun filterInstalledApps(apps: List<InstalledApp>, query: String, gamesOnly: Boolean): List<InstalledApp> =
+    apps.filter { (!gamesOnly || it.isGame) && (query.isBlank() || it.label.contains(query, ignoreCase = true)) }
+
+internal fun unselectedApps(shown: List<InstalledApp>, added: Set<String>): List<InstalledApp> =
+    shown.filterNot { it.pkg in added }
+
 @Suppress("DEPRECATION")
 fun loadInstalledApps(ctx: Context): List<InstalledApp> {
     val pm = ctx.packageManager
@@ -159,6 +165,7 @@ fun PickerDialog(
     onDismiss: () -> Unit,
     title: String = "Ajouter des applis",
     showLink: Boolean = true,
+    onAddAll: ((List<InstalledApp>) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val installed by produceState<List<InstalledApp>?>(null) {
@@ -211,8 +218,23 @@ fun PickerDialog(
                 if (list == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 } else {
-                    val shown = list.filter {
-                        (!gamesOnly || it.isGame) && (query.isBlank() || it.label.contains(query, ignoreCase = true))
+                    val shown = filterInstalledApps(list, query, gamesOnly)
+                    if (onAddAll != null) {
+                        val missing = unselectedApps(shown, added)
+                        FilledTonalButton(
+                            onClick = { onAddAll(missing) },
+                            enabled = missing.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(Icons.Rounded.DoneAll, null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (shown.isNotEmpty() && missing.isEmpty()) "Tout est sélectionné"
+                                else if (missing.isEmpty()) "Tout sélectionner"
+                                else "Tout sélectionner (${missing.size})",
+                            )
+                        }
                     }
                     if (shown.isEmpty()) {
                         Text(
