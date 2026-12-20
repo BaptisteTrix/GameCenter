@@ -5,7 +5,7 @@ import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 // Une palette stable, indépendante du fond d'écran : toutes les surfaces partagent
@@ -166,6 +168,89 @@ fun LibraryOverview(apps: List<AppConfig>, onUpdate: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.Rounded.SportsEsports, null, Modifier.size(34.dp), tint = Cyan)
+        }
+    }
+}
+
+/**
+ * Écran de démarrage animé : halo qui pulse, logo qui apparaît en ressort, titre qui monte,
+ * puis fondu vers l'appli. [onFinished] est appelé quand l'overlay peut être retiré.
+ */
+@Composable
+fun SplashOverlay(onFinished: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val logo = remember { Animatable(0f) }
+    val title = remember { Animatable(0f) }
+    val overlay = remember { Animatable(1f) }
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val halo by pulse.animateFloat(
+        0.85f, 1.25f,
+        infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "halo",
+    )
+    val spin by pulse.animateFloat(
+        0f, 360f, infiniteRepeatable(tween(3000, easing = LinearEasing)), label = "spin",
+    )
+    LaunchedEffect(Unit) {
+        logo.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 180f))
+        title.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
+        delay(550)
+        overlay.animateTo(0f, tween(450))
+        onFinished()
+    }
+    Box(
+        Modifier.fillMaxSize().graphicsLayer { alpha = overlay.value }
+            .background(c.background)
+            .background(Brush.radialGradient(listOf(c.primary.copy(alpha = 0.35f), Color.Transparent)))
+            // Absorbe les touches pendant l'animation.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(180.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(150.dp)
+                       .graphicsLayer { scaleX = halo * logo.value; scaleY = halo * logo.value; alpha = 0.55f }
+                        .background(
+                            Brush.radialGradient(listOf(c.secondary.copy(alpha = 0.7f), Color.Transparent)),
+                            CircleShape,
+                        )
+                )
+                Box(
+                    Modifier.size(128.dp)
+                       .graphicsLayer { rotationZ = spin; alpha = logo.value }
+                        .border(3.dp, Brush.sweepGradient(listOf(c.primary, c.secondary, Color.Transparent, c.primary)), CircleShape)
+                )
+                Box(
+                    Modifier.size(104.dp)
+                       .graphicsLayer {
+                            scaleX = logo.value; scaleY = logo.value
+                            rotationZ = (1f - logo.value) * -40f
+                            alpha = logo.value.coerceIn(0f, 1f)
+                        }
+                        .background(Brush.linearGradient(listOf(c.primary, c.tertiary)), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.SportsEsports, null, Modifier.size(58.dp), tint = Color.White)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "GameHub",
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp,
+                    brush = Brush.horizontalGradient(listOf(c.primary, c.secondary)),
+                ),
+                modifier = Modifier.graphicsLayer {
+                    alpha = title.value
+                    translationY = (1f - title.value) * 40f
+                },
+            )
+            Text(
+                "Tes jeux, au même endroit",
+                style = MaterialTheme.typography.bodyMedium,
+                color = c.onSurfaceVariant,
+                modifier = Modifier.graphicsLayer { alpha = title.value },
+            )
         }
     }
 }
@@ -314,21 +399,37 @@ fun ShizukuSheet(state: ShizukuState, onAuthorize: () -> Unit, onOpenShizuku: ()
 }
 
 @Composable
-fun LauncherIcon(c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier) {
+fun LauncherIcon(
+    c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier, enterIndex: Int = -1,
+    selecting: Boolean = false, selected: Boolean = false,
+) {
     val scale by animateFloatAsState(if (pressed) 0.93f else 1f, label = "press")
+    val enter = remember { Animatable(if (enterIndex >= 0) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (enterIndex >= 0) {
+            delay(450L + enterIndex.coerceAtMost(20) * 45L)
+            enter.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 260f))
+        }
+    }
     val accent = if (c.isLink) Violet else Cyan
     val shape = RoundedCornerShape(16.dp)
     Column(
         modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .graphicsLayer {
+                val e = enter.value
+                scaleX = scale * (0.6f + 0.4f * e)
+                scaleY = scale * (0.6f + 0.4f * e)
+                alpha = e.coerceIn(0f, 1f)
+                translationY = (1f - e) * 36f
+            }
             .clip(shape)
             .background(Brush.verticalGradient(listOf(
-                if (pressed) Color(0xFF243E55) else PanelHigh,
+                if (selected || pressed) Color(0xFF243E55) else PanelHigh,
                 Panel,
             )))
             .border(
                 1.dp,
-                Brush.verticalGradient(listOf(accent.copy(alpha = if (pressed) 0.85f else 0.26f), Color(0xFF303E59))),
+                Brush.verticalGradient(listOf(accent.copy(alpha = if (selected || pressed) 0.85f else 0.26f), Color(0xFF303E59))),
                 shape,
             )
             .padding(top = 12.dp, bottom = 10.dp, start = 6.dp, end = 6.dp),
@@ -336,6 +437,26 @@ fun LauncherIcon(c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier) 
     ) {
         Box(Modifier.fillMaxWidth().height(62.dp), contentAlignment = Alignment.Center) {
             ItemIcon(c, 54.dp)
+            if (selecting) Surface(
+                shape = CircleShape,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.TopStart).size(22.dp),
+            ) {
+                Icon(
+                    if (selected) Icons.Rounded.Check else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = if (selected) "Sélectionnée" else "Non sélectionnée",
+                    modifier = Modifier.padding(3.dp),
+                )
+            }
+            if (c.blockNet && !selecting) Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.align(Alignment.BottomEnd).size(22.dp),
+            ) {
+                Icon(Icons.Rounded.WifiOff, contentDescription = "Hors ligne", modifier = Modifier.padding(4.dp))
+            }
             if (c.mute) Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.errorContainer,
@@ -400,8 +521,10 @@ fun EmptyState(modifier: Modifier = Modifier) {
         modifier.fillMaxWidth().padding(vertical = 36.dp, horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        val bob = rememberInfiniteTransition(label = "bob")
+        val dy by bob.animateFloat(-8f, 8f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "dy")
         Box(
-            Modifier.size(104.dp).clip(RoundedCornerShape(32.dp))
+            Modifier.size(104.dp).graphicsLayer { translationY = dy }.clip(RoundedCornerShape(32.dp))
                 .background(Brush.linearGradient(listOf(Color(0xFF243E55), Color(0xFF372758))))
                 .border(1.dp, Cyan.copy(alpha = 0.35f), RoundedCornerShape(32.dp)),
             contentAlignment = Alignment.Center,

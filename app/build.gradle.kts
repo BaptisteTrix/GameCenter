@@ -37,6 +37,9 @@ dependencies {
 }
 
 tasks.withType<Test> {
+    // Robolectric télécharge son SDK séparément de Gradle : éviter le miroir repo1 limité.
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    systemProperty("robolectric.dependency.repo.id", "central")
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

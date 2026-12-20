@@ -10,6 +10,44 @@ object Controller {
     private fun op(pkg: String, op: String, deny: Boolean) =
         Shell.run("appops", "set", pkg, op, if (deny) "deny" else "default")
 
+    /** UID Android d'un paquet (pour la règle réseau de secours). */
+    private fun uidOf(pkg: String): String? =
+        Regex("""uid:(\d+)""").find(Shell.run("cmd", "package", "list", "packages", "-U", pkg))?.groupValues?.get(1)
+
+    /** État réseau de l'appli tel que le système le rapporte (pour vérifier que le blocage est réel). */
+    fun networkState(pkg: String): String {
+        val sb = StringBuilder()
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            sb.append("Pare-feu : ").append(Shell.run("cmd", "connectivity", "get-package-networking-enabled", pkg).trim().take(120)).append('\n')
+        val uid = uidOf(pkg)
+        sb.append("UID : ").append(uid ?: "?").append('\n')
+        if (uid != null) sb.append("Liste noire données : ")
+            .append(if (Shell.run("cmd", "netpolicy", "list", "restrict-background-blacklist").contains(uid)) "oui" else "non")
+        return sb.toString().trim()
+    }
+
+    /** Vrai si le pare-feu système indique que le réseau de l'appli est bien coupé. */
+    private fun firewallBlocked(pkg: String): Boolean =
+        Shell.run("cmd", "connectivity", "get-package-networking-enabled", pkg).contains(":deny", true)
+
+    /**
+     * Coupe / rétablit tout accès réseau d'une appli. Android 13+ : pare-feu système, puis on VÉRIFIE ;
+     * si le système n'a pas pris la règle (ou avant Android 13), liste noire « économiseur de données »
+     * (données mobiles seulement, pas le Wi-Fi). Renvoie vrai si le pare-feu complet est actif.
+     */
+    private fun setNetworkBlocked(pkg: String, block: Boolean): Boolean {
+        var firewall = false
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            Shell.run("cmd", "connectivity", "set-package-networking-enabled", (!block).toString(), pkg)
+            firewall = firewallBlocked(pkg) == block  // sortie du type « pkg:deny » ou « pkg:allow »
+        }
+        // Si le pare-feu n'a pas fonctionné, ou pour rétablir : on s'occupe aussi de la liste noire.
+        if (!firewall || !block) uidOf(pkg)?.let { uid ->
+            Shell.run("cmd", "netpolicy", if (block) "add" else "remove", "restrict-background-blacklist", uid)
+        }
+        return firewall
+    }
+
     private val OPS = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "RECORD_AUDIO", "RUN_IN_BACKGROUND")
 
     private fun wants(c: AppConfig, op: String) = when (op) {
@@ -38,6 +76,10 @@ object Controller {
         val mode = users.map { it.gameMode }.firstOrNull { it != "standard" }
         if (mode != null) { Shell.run("cmd", "game", "mode", mode, pkg); applied += "GAME" }
         else if ("GAME" in applied) { Shell.run("cmd", "game", "reset", pkg); applied -= "GAME" }
+        // Réseau : jamais pour un lien (ce serait couper tout le navigateur).
+        val blockNet = !c.isLink && users.any { it.blockNet && !it.isLink }
+        if (blockNet) { setNetworkBlocked(pkg, true); applied += "NET" }
+        else if ("NET" in applied) { setNetworkBlocked(pkg, false); applied -= "NET" }
         if (applied.isEmpty()) store.clearApplied(pkg) else store.setApplied(pkg, applied)
     }
 
@@ -48,6 +90,7 @@ object Controller {
             val applied = store.appliedOps(pkg)
             OPS.filter { it in applied }.forEach { op(pkg, it, false) }
             if ("GAME" in applied) Shell.run("cmd", "game", "reset", pkg)
+            if ("NET" in applied) setNetworkBlocked(pkg, false)
         } else {
             // Ancienne version de GameHub (sans suivi) : on remet ses 4 réglages par défaut.
             OPS.forEach { op(pkg, it, false) }
@@ -61,6 +104,7 @@ object Controller {
         Shell.run("appops", "reset", pkg)
         OPS.forEach { op(pkg, it, false) }
         Shell.run("cmd", "game", "reset", pkg)
+        setNetworkBlocked(pkg, false)
         store.clearApplied(pkg)
     }
 
@@ -74,7 +118,7 @@ object Controller {
             .filter { it.contains(pkg, ignoreCase = true) }
             .take(12).joinToString("\n") { it.trim().take(150) }
             .ifEmpty { "(rien sur cette appli dans l'état audio du système)" }
-        return "$ops\n\nÉtat audio du système :\n$audio"
+        return "$ops\n\nRéseau :\n${networkState(pkg)}\n\nÉtat audio du système :\n$audio"
     }
 
     /** Préparation avant lancement (hors thread UI). */
