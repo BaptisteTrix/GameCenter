@@ -31,6 +31,18 @@ class HomeGesturesTest {
         rule.waitForIdle()
     }
 
+    @Test fun libraryOverviewCountsAppsAndLinks() {
+        rule.onNodeWithText("5 applications  •  1 lien web").assertIsDisplayed()
+    }
+
+    @Test fun searchStillFiltersAndClears() {
+        rule.onNode(hasSetTextAction()).performTextInput("Charl")
+        rule.onNodeWithText("Charlie").assertIsDisplayed()
+        rule.onNodeWithText("Alpha").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Effacer").performClick()
+        rule.onNodeWithText("Alpha").assertIsDisplayed()
+    }
+
     @Test fun tapLaunchesApp() {
         rule.onNodeWithText("Bravo").performTouchInput { click() }
         // Pas d'appli réelle dans Robolectric : le lancement échoue et affiche ce message.

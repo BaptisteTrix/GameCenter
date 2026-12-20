@@ -5,10 +5,12 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -53,7 +55,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         val store = Store(this)
         if (savedInstanceState == null) shared = parseShare(intent)
         setContent {
@@ -264,7 +269,13 @@ fun HomeScreen(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             LargeTopAppBar(
-                title = { Text("GameHub") },
+                title = { Text("GameHub", fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold, maxLines = 1) },
+                colors = TopAppBarDefaults.largeTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    actionIconContentColor = MaterialTheme.colorScheme.primary,
+                ),
                 actions = {
                     IconButton(onClick = { secureTitle = "Appliquer et sécuriser"; secureCleanup = false; secureOpen = true }) {
                         Icon(Icons.Rounded.Shield, contentDescription = "Appliquer et sécuriser")
@@ -279,6 +290,9 @@ fun HomeScreen(
                 onClick = { picking = true },
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                 text = { Text("Ajouter") },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(18.dp),
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -287,12 +301,14 @@ fun HomeScreen(
             state = gridState,
             columns = GridCells.Adaptive(80.dp),
             contentPadding = PaddingValues(
-                start = 12.dp, end = 12.dp,
-                top = pad.calculateTopPadding() + 4.dp,
+                start = 14.dp, end = 14.dp,
+                top = pad.calculateTopPadding() + 12.dp,
                 bottom = pad.calculateBottomPadding() + 96.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
+                .arenaBackdrop()
                 .onGloballyPositioned { gridOrigin = it.positionInRoot() }
                 .pointerInput(Unit) {
                 // Tout est géré ici, en passe Initial (avant le défilement de la grille) :
@@ -362,6 +378,9 @@ fun HomeScreen(
                 }
             },
         ) {
+            item(key = "__overview", span = full) {
+                LibraryOverview(apps)
+            }
             if (apps.isNotEmpty()) {
                 item(key = "__search", span = full) {
                     SearchField(query, { query = it }, "Rechercher dans mes applis")
@@ -372,14 +391,14 @@ fun HomeScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
             }
             if (apps.isEmpty()) item(key = "__empty", span = full) { EmptyState() }
             else if (shown.isEmpty()) item(key = "__none", span = full) {
-                Text("Aucun résultat pour « $query »", Modifier.padding(16.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Aucun résultat pour « $query »", Modifier.fillMaxWidth().padding(24.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }
             items(shown, key = { it.pkg }) { c ->
                 val dragging = dragKey == c.pkg
