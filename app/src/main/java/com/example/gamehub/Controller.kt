@@ -2,6 +2,7 @@ package com.example.gamehub
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 
@@ -9,6 +10,44 @@ import android.net.Uri
 object Controller {
     private fun op(pkg: String, op: String, deny: Boolean) =
         Shell.run("appops", "set", pkg, op, if (deny) "deny" else "default")
+
+    /** UID Android d'un paquet (pour la règle réseau de secours). */
+    private fun uidOf(pkg: String): String? =
+        Regex("""uid:(\d+)""").find(Shell.run("cmd", "package", "list", "packages", "-U", pkg))?.groupValues?.get(1)
+
+    /** État réseau de l'appli tel que le système le rapporte (pour vérifier que le blocage est réel). */
+    fun networkState(pkg: String): String {
+        val sb = StringBuilder()
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            sb.append("Pare-feu : ").append(Shell.run("cmd", "connectivity", "get-package-networking-enabled", pkg).trim().take(120)).append('\n')
+        val uid = uidOf(pkg)
+        sb.append("UID : ").append(uid ?: "?").append('\n')
+        if (uid != null) sb.append("Liste noire données : ")
+            .append(if (Shell.run("cmd", "netpolicy", "list", "restrict-background-blacklist").contains(uid)) "oui" else "non")
+        return sb.toString().trim()
+    }
+
+    /** Vrai si le pare-feu système indique que le réseau de l'appli est bien coupé. */
+    private fun firewallBlocked(pkg: String): Boolean =
+        Shell.run("cmd", "connectivity", "get-package-networking-enabled", pkg).contains(":deny", true)
+
+    /**
+     * Coupe / rétablit tout accès réseau d'une appli. Android 13+ : pare-feu système, puis on VÉRIFIE ;
+     * si le système n'a pas pris la règle (ou avant Android 13), liste noire « économiseur de données »
+     * (données mobiles seulement, pas le Wi-Fi). Renvoie vrai si le pare-feu complet est actif.
+     */
+    private fun setNetworkBlocked(pkg: String, block: Boolean): Boolean {
+        var firewall = false
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            Shell.run("cmd", "connectivity", "set-package-networking-enabled", (!block).toString(), pkg)
+            firewall = firewallBlocked(pkg) == block  // sortie du type « pkg:deny » ou « pkg:allow »
+        }
+        // Si le pare-feu n'a pas fonctionné, ou pour rétablir : on s'occupe aussi de la liste noire.
+        if (!firewall || !block) uidOf(pkg)?.let { uid ->
+            Shell.run("cmd", "netpolicy", if (block) "add" else "remove", "restrict-background-blacklist", uid)
+        }
+        return firewall
+    }
 
     private val OPS = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "RECORD_AUDIO", "RUN_IN_BACKGROUND")
 
@@ -24,30 +63,41 @@ object Controller {
      * modifié, et ne remet « par défaut » que ce qu'il avait lui-même modifié. Une appli sans réglage actif
      * n'est jamais modifiée. À appeler hors du thread UI.
      */
+    @Synchronized
     fun apply(store: Store, c: AppConfig) {
         val pkg = c.target  // pour un lien : le navigateur
         if (pkg.isEmpty() || !Shell.available()) return
         // Plusieurs éléments peuvent partager un paquet (liens → Brave) : un réglage reste actif si l'un d'eux le veut.
         val users = store.load().filter { it.target == pkg }.ifEmpty { listOf(c) }
         val applied = store.appliedOps(pkg).toMutableSet()
-        for (name in OPS) {
-            if (users.any { wants(it, name) }) { op(pkg, name, true); applied += name }
-            else if (name in applied) { op(pkg, name, false); applied -= name }
+        try {
+            // Noté avant d'activer, effacé après avoir défait : si Shizuku s'arrête au milieu, on saura quoi défaire.
+            for (name in OPS) {
+                if (users.any { wants(it, name) }) { applied += name; op(pkg, name, true) }
+                else if (name in applied) { op(pkg, name, false); applied -= name }
+            }
+            // Mode jeu : seulement s'il n'est pas « standard » (Best-effort, dépend du constructeur).
+            val mode = users.map { it.gameMode }.firstOrNull { it != "standard" }
+            if (mode != null) { applied += "GAME"; Shell.run("cmd", "game", "mode", mode, pkg) }
+            else if ("GAME" in applied) { Shell.run("cmd", "game", "reset", pkg); applied -= "GAME" }
+            // Réseau : un lien ne le coupe jamais, mais ne le rétablit pas non plus si l'appli elle-même le coupe.
+            val blockNet = users.any { it.blockNet && !it.isLink }
+            if (blockNet) { applied += "NET"; setNetworkBlocked(pkg, true) }
+            else if ("NET" in applied) { setNetworkBlocked(pkg, false); applied -= "NET" }
+        } finally {
+            if (applied.isEmpty()) store.clearApplied(pkg) else store.setApplied(pkg, applied)
         }
-        // Mode jeu : seulement s'il n'est pas « standard » (Best-effort, dépend du constructeur).
-        val mode = users.map { it.gameMode }.firstOrNull { it != "standard" }
-        if (mode != null) { Shell.run("cmd", "game", "mode", mode, pkg); applied += "GAME" }
-        else if ("GAME" in applied) { Shell.run("cmd", "game", "reset", pkg); applied -= "GAME" }
-        if (applied.isEmpty()) store.clearApplied(pkg) else store.setApplied(pkg, applied)
     }
 
     /** Défait uniquement ce que GameHub avait modifié (quand on retire l'appli). */
+    @Synchronized
     fun reset(store: Store, pkg: String) {
         if (pkg.isEmpty() || !Shell.available()) return
         if (store.hasAppliedRecord(pkg)) {
             val applied = store.appliedOps(pkg)
             OPS.filter { it in applied }.forEach { op(pkg, it, false) }
             if ("GAME" in applied) Shell.run("cmd", "game", "reset", pkg)
+            if ("NET" in applied) setNetworkBlocked(pkg, false)
         } else {
             // Ancienne version de GameHub (sans suivi) : on remet ses 4 réglages par défaut.
             OPS.forEach { op(pkg, it, false) }
@@ -56,11 +106,13 @@ object Controller {
     }
 
     /** Réparation manuelle : remet TOUS les AppOps de l'appli par défaut, quoi qu'il s'y trouve. */
+    @Synchronized
     fun forceReset(store: Store, pkg: String) {
         if (pkg.isEmpty() || !Shell.available()) return
         Shell.run("appops", "reset", pkg)
         OPS.forEach { op(pkg, it, false) }
         Shell.run("cmd", "game", "reset", pkg)
+        setNetworkBlocked(pkg, false)
         store.clearApplied(pkg)
     }
 
@@ -74,7 +126,7 @@ object Controller {
             .filter { it.contains(pkg, ignoreCase = true) }
             .take(12).joinToString("\n") { it.trim().take(150) }
             .ifEmpty { "(rien sur cette appli dans l'état audio du système)" }
-        return "$ops\n\nÉtat audio du système :\n$audio"
+        return "$ops\n\nRéseau :\n${networkState(pkg)}\n\nÉtat audio du système :\n$audio"
     }
 
     /** Préparation avant lancement (hors thread UI). */
@@ -98,6 +150,17 @@ object Controller {
     fun isInstalled(ctx: Context, pkg: String): Boolean = try {
         ctx.packageManager.getPackageInfo(pkg, 0); true
     } catch (e: PackageManager.NameNotFoundException) { false }
+
+    /** Vrai si l'appli est installée et n'est pas une appli système (celles-ci ne se désinstallent pas). */
+    fun canUninstall(ctx: Context, pkg: String): Boolean = try {
+        (ctx.packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM) == 0
+    } catch (e: PackageManager.NameNotFoundException) { false }
+
+    /** Écran de désinstallation d'Android : il demande confirmation, puis rend la main une fois terminé. */
+    @Suppress("DEPRECATION")
+    fun uninstallIntent(pkg: String): Intent =
+        Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.fromParts("package", pkg, null))
+            .putExtra(Intent.EXTRA_RETURN_RESULT, true)
 
     fun openUrl(ctx: Context, url: String, browser: String): Boolean {
         val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

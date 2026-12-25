@@ -3,29 +3,34 @@ package com.example.gamehub
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.material.icons.rounded.*
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -41,6 +46,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -53,11 +59,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         val store = Store(this)
         if (savedInstanceState == null) shared = parseShare(intent)
         setContent {
-            GameHubTheme { HomeScreen(store, sharedLink = shared, onSharedConsumed = { shared = null }) }
+            GameHubTheme {
+                var splash by rememberSaveable { mutableStateOf(true) }
+                Box(Modifier.fillMaxSize()) {
+                    HomeScreen(store, sharedLink = shared, onSharedConsumed = { shared = null })
+                    if (splash) SplashOverlay(onFinished = { splash = false })
+                }
+            }
         }
     }
 
@@ -75,13 +90,20 @@ class MainActivity : ComponentActivity() {
 }
 
 
-/** Remet par défaut les applis retirées, sauf si une appli ou un lien de la liste utilise encore ce paquet. */
+/**
+ * Remet par défaut les applis retirées, sauf si une appli ou un lien de la liste utilise encore ce paquet.
+ * À appeler hors du thread UI.
+ */
 fun flushResets(store: Store) {
-    if (!Shell.available()) return
-    val inUse = store.load().map { it.target }.toSet()
-    store.pendingResets().forEach { pkg ->
-        if (pkg !in inUse) Controller.reset(store, pkg)
-        store.clearPendingReset(pkg)
+    if (store.pendingResets().isEmpty() || !Shell.available()) return
+    synchronized(Controller) {
+        val apps = store.load()
+        store.pendingResets().forEach { pkg ->
+            // Paquet encore utilisé (ex. Brave) : on ne garde que les réglages voulus par les éléments restants.
+            val user = apps.firstOrNull { it.target == pkg }
+            if (user == null) Controller.reset(store, pkg) else Controller.apply(store, user)
+            store.clearPendingReset(pkg)
+        }
     }
 }
 
@@ -101,24 +123,28 @@ fun HomeScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
+    var updateOpen by remember { mutableStateOf(false) }
     var showShizuku by remember { mutableStateOf(false) }
-    var secureOpen by remember { mutableStateOf(false) }
     var repairPicking by remember { mutableStateOf(false) }
     var repairResult by remember { mutableStateOf<String?>(null) }
-    var secureStatus by remember { mutableStateOf<String?>(null) }
-    var secureRunning by remember { mutableStateOf(false) }
-    var secureTitle by remember { mutableStateOf("Appliquer et sécuriser") }
-    var secureCleanup by remember { mutableStateOf(false) }
+    val secure = viewModel<SecureRunner>()
     var linkEdit by remember { mutableStateOf<LinkDraft?>(null) }
     LaunchedEffect(sharedLink) {
         if (sharedLink != null) { linkEdit = sharedLink; onSharedConsumed() }
     }
     var shizuku by remember { mutableStateOf(Shell.state()) }
+    // Animation d'entrée des icônes : seulement pendant les premières secondes.
+    var intro by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { delay(2500); intro = false }
 
     // Glisser-déposer
     val gridState = rememberLazyGridState()
     var dragKey by remember { mutableStateOf<String?>(null) }
     var pressedKey by remember { mutableStateOf<String?>(null) }
+    // Mode sélection multiple (couper le son / Internet en lot).
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    BackHandler(enabled = selecting) { selecting = false; selected = emptySet() }
     // Position réelle de chaque icône à l'écran (coordonnées racine), mesurée au placement.
     val bounds = remember { mutableStateMapOf<String, Rect>() }
     var gridOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -133,7 +159,9 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         while (pollShizuku) {
             shizuku = Shell.state()
-            if (shizuku == ShizukuState.READY) flushResets(store)
+            if (shizuku == ShizukuState.READY) try {
+                withContext(Dispatchers.IO) { flushResets(store) }
+            } catch (_: ShellException) {}  // Shizuku vient de s'arrêter : on réessaiera
             delay(2000)
         }
     }
@@ -146,6 +174,26 @@ fun HomeScreen(
     }
 
     fun refresh() { apps = store.load() }
+    /** Commandes Shizuku hors du thread UI ; si Shizuku s'arrête en route, prévient au lieu de planter. */
+    suspend fun shell(block: () -> Unit) {
+        try { withContext(Dispatchers.IO) { block() } } catch (_: ShellException) {
+            scope.launch { snackbar.showSnackbar("Shizuku s'est interrompu : réglages peut-être incomplets") }
+        }
+    }
+    /** Applique un réglage à toutes les applis sélectionnées : tout activer, ou tout désactiver si déjà actif partout. */
+    fun bulk(netOnly: Boolean) {
+        val targets = apps.filter { it.pkg in selected && !(netOnly && it.isLink) }
+        if (targets.isEmpty()) return
+        val enable = targets.any { if (netOnly) !it.blockNet else !it.mute }
+        val updated = targets.map { if (netOnly) it.copy(blockNet = enable) else it.copy(mute = enable) }
+        updated.forEach { store.save(it) }
+        refresh()
+        scope.launch { shell { updated.forEach { Controller.apply(store, it) } } }
+        scope.launch {
+            val what = if (netOnly) (if (enable) "Internet coupé" else "Internet rétabli") else (if (enable) "Son coupé" else "Son rétabli")
+            snackbar.showSnackbar("$what pour ${updated.size} élément${if (updated.size > 1) "s" else ""}")
+        }
+    }
     /** Retire une appli et remet ses réglages système par défaut (tout de suite, ou dès que Shizuku tourne). */
     fun forget(c: AppConfig) {
         store.remove(c.pkg); refresh()
@@ -153,106 +201,51 @@ fun HomeScreen(
     }
     fun save(c: AppConfig) {
         store.save(c); refresh()
-        scope.launch(Dispatchers.IO) { Controller.apply(store, c) }
+        scope.launch { shell { Controller.apply(store, c) } }
     }
     fun play(c: AppConfig) {
         scope.launch {
-            withContext(Dispatchers.IO) { Controller.prepare(store, c) }
+            shell { Controller.prepare(store, c) }
             if (!Controller.open(ctx, c)) snackbar.showSnackbar("Impossible de lancer ${c.label}")
         }
     }
     fun isApp(key: Any): Boolean = key is String && apps.any { it.pkg == key }
-
-    /**
-     * cleanup = false : « Appliquer et sécuriser » (réapplique tout, coupe toujours les options dev).
-     * cleanup = true  : après retrait d'une appli — remet seulement celle-ci par défaut, ne touche pas aux autres,
-     *                   et ne coupe les options dev que si c'est GameHub qui les a allumées.
-     */
-    fun runSecure(cleanup: Boolean = false) {
-        if (secureRunning) return
-        secureRunning = true
-        secureCleanup = cleanup
-        scope.launch {
-            var enabledByUs = false
-            try {
-                // 1. Autorisation unique (nécessite Shizuku une première fois).
-                if (!DevMode.hasPermission(ctx)) {
-                    if (Shell.available()) withContext(Dispatchers.IO) { DevMode.grantPermission(ctx) }
-                    if (!DevMode.hasPermission(ctx)) {
-                        secureStatus = "Configuration unique : démarre Shizuku, autorise GameHub, puis relance."
-                        return@launch
-                    }
-                }
-                // 2. Options développeur ON, puis attente de Shizuku.
-                if (!Shell.available()) {
-                    secureStatus = "Activation des options développeur…"
-                    DevMode.set(ctx, true)
-                    enabledByUs = true
-                    delay(1500)
-                    if (Shell.state() == ShizukuState.NO_PERMISSION) {
-                        try { Shizuku.requestPermission(1) } catch (_: Throwable) {}
-                    } else if (Shell.state() == ShizukuState.NOT_RUNNING) {
-                        secureStatus = "Ouvre Shizuku et appuie sur Start (j'attends jusqu'à 90 s)…"
-                        Controller.open(ctx, "moe.shizuku.privileged.api")
-                    }
-                    var waited = 0
-                    while (!Shell.available() && waited < 90) { delay(1000); waited++ }
-                    if (!Shell.available()) {
-                        secureStatus = "Shizuku n'a pas démarré. Les options développeur sont restées activées : " +
-                            "réessaie, ou coupe-les à la main."
-                        return@launch
-                    }
-                    // Revient sur GameHub.
-                    ctx.startActivity(
-                        android.content.Intent(ctx, MainActivity::class.java)
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                    )
-                }
-                // 3. Travail avec Shizuku.
-                if (cleanup) {
-                    secureStatus = "Remise à zéro de l'appli retirée…"
-                    withContext(Dispatchers.IO) { flushResets(store) }  // les autres applis ne sont pas touchées
-                } else {
-                    secureStatus = "Application des réglages (${apps.size})…"
-                    withContext(Dispatchers.IO) { flushResets(store); apps.forEach { Controller.apply(store, it) } }
-                }
-                // 4. Options développeur OFF.
-                if (!cleanup || enabledByUs) {
-                    secureStatus = "Désactivation des options développeur…"
-                    delay(500)
-                    DevMode.set(ctx, false)
-                }
-                secureStatus = if (cleanup) "Terminé ✓ L'appli retirée est remise à zéro, les autres sont inchangées."
-                    else "Terminé ✓ Réglages appliqués, options développeur coupées. Tu peux ouvrir ta banque."
-            } catch (e: Throwable) {
-                secureStatus = "Erreur : ${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                secureRunning = false
-            }
-        }
-    }
 
     /** Retire une appli : remise à zéro immédiate si Shizuku tourne, sinon assistant automatique, sinon différée. */
     fun removeApp(c: AppConfig, withUndo: Boolean) {
         forget(c)
         when {
             Shell.available() -> {
-                scope.launch(Dispatchers.IO) { flushResets(store) }
+                scope.launch { shell { flushResets(store) } }
                 if (withUndo) scope.launch {
                     val r = snackbar.showSnackbar("${c.label} retiré, réglages remis par défaut",
                         actionLabel = "Annuler", duration = SnackbarDuration.Short)
                     if (r == SnackbarResult.ActionPerformed) save(c)
                 }
             }
-            DevMode.hasPermission(ctx) -> {
-                secureTitle = "Nettoyage de ${c.label}"
-                secureStatus = "Démarrage…"
-                secureOpen = true
-                runSecure(cleanup = true)
-            }
+            DevMode.hasPermission(ctx) -> secure.openCleanup(c.label, store)
             else -> scope.launch {
                 snackbar.showSnackbar("${c.label} retiré. Réglages remis par défaut au prochain démarrage de Shizuku.")
             }
+        }
+    }
+
+    // Désinstallation : on ne retire l'appli de la bibliothèque que si elle a vraiment disparu (l'utilisateur peut annuler).
+    var uninstalling by rememberSaveable { mutableStateOf<String?>(null) }
+    val uninstaller = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val pkg = uninstalling
+        uninstalling = null
+        if (pkg != null && !Controller.isInstalled(ctx, pkg)) {
+            val label = apps.find { it.pkg == pkg }?.label ?: pkg
+            store.forgetUninstalled(pkg); refresh()
+            scope.launch { snackbar.showSnackbar("$label désinstallé") }
+        }
+    }
+    fun uninstall(c: AppConfig) {
+        uninstalling = c.pkg
+        try { uninstaller.launch(Controller.uninstallIntent(c.pkg)) } catch (e: Exception) {
+            uninstalling = null
+            scope.launch { snackbar.showSnackbar("Impossible de désinstaller ${c.label}") }
         }
     }
 
@@ -264,21 +257,66 @@ fun HomeScreen(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             LargeTopAppBar(
-                title = { Text("GameHub") },
+                title = {
+                    Text(if (selecting) "${selected.size} sélectionnée${if (selected.size > 1) "s" else ""}" else "GameHub",
+                        fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                },
+                colors = TopAppBarDefaults.largeTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    actionIconContentColor = MaterialTheme.colorScheme.primary,
+                ),
                 actions = {
-                    IconButton(onClick = { secureTitle = "Appliquer et sécuriser"; secureCleanup = false; secureOpen = true }) {
-                        Icon(Icons.Rounded.Shield, contentDescription = "Appliquer et sécuriser")
+                    if (selecting) {
+                        IconButton(onClick = { selected = shown.map { it.pkg }.toSet() }) {
+                            Icon(Icons.Rounded.SelectAll, contentDescription = "Tout sélectionner")
+                        }
+                        IconButton(onClick = { selecting = false; selected = emptySet() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Quitter la sélection")
+                        }
+                    } else {
+                        IconButton(onClick = { selecting = true; selected = emptySet() }) {
+                            Icon(Icons.Rounded.Checklist, contentDescription = "Sélectionner plusieurs")
+                        }
+                        IconButton(onClick = { secure.open() }) {
+                            Icon(Icons.Rounded.Shield, contentDescription = "Appliquer et sécuriser")
+                        }
+                        ShizukuBadge(shizuku, onClick = { showShizuku = true })
                     }
-                    ShizukuBadge(shizuku, onClick = { showShizuku = true })
                 },
                 scrollBehavior = scrollBehavior,
             )
         },
+        bottomBar = {
+            if (selecting) Surface(tonalElevation = 6.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                val sel = apps.filter { it.pkg in selected }
+                val allMuted = sel.isNotEmpty() && sel.all { it.mute }
+                val netSel = sel.filter { !it.isLink }
+                val allNet = netSel.isNotEmpty() && netSel.all { it.blockNet }
+                Row(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Button(onClick = { bulk(netOnly = false) }, enabled = sel.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                        Icon(if (allMuted) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp)); Text(if (allMuted) "Remettre le son" else "Couper le son")
+                    }
+                    Button(onClick = { bulk(netOnly = true) }, enabled = netSel.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                        Icon(if (allNet) Icons.Rounded.Wifi else Icons.Rounded.WifiOff, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp)); Text(if (allNet) "Rétablir Internet" else "Couper Internet")
+                    }
+                }
+            }
+        },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (!selecting) ExtendedFloatingActionButton(
                 onClick = { picking = true },
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                 text = { Text("Ajouter") },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(18.dp),
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -287,12 +325,14 @@ fun HomeScreen(
             state = gridState,
             columns = GridCells.Adaptive(80.dp),
             contentPadding = PaddingValues(
-                start = 12.dp, end = 12.dp,
-                top = pad.calculateTopPadding() + 4.dp,
+                start = 14.dp, end = 14.dp,
+                top = pad.calculateTopPadding() + 12.dp,
                 bottom = pad.calculateBottomPadding() + 96.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
+                .arenaBackdrop()
                 .onGloballyPositioned { gridOrigin = it.positionInRoot() }
                 .pointerInput(Unit) {
                 // Tout est géré ici, en passe Initial (avant le défilement de la grille) :
@@ -318,7 +358,23 @@ fun HomeScreen(
                         }
                     }
                     pressedKey = null
-                    if (tapped) { apps.find { it.pkg == key }?.let { play(it) }; return@awaitEachGesture }
+                    if (tapped) {
+                        if (selecting) selected = if (key in selected) selected - key else selected + key
+                        else apps.find { it.pkg == key }?.let { play(it) }
+                        return@awaitEachGesture
+                    }
+                    // En mode sélection : un appui long coche l'élément, sans réglages ni déplacement.
+                    if (!cancelled && waited == null && selecting) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        selected = selected + key
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            ch.consume()
+                            if (!ch.pressed) break
+                        }
+                        return@awaitEachGesture
+                    }
                     if (cancelled || waited != null) return@awaitEachGesture
 
                     // Appui long atteint.
@@ -362,6 +418,9 @@ fun HomeScreen(
                 }
             },
         ) {
+            item(key = "__overview", span = full) {
+                LibraryOverview(apps, onUpdate = { updateOpen = true })
+            }
             if (apps.isNotEmpty()) {
                 item(key = "__search", span = full) {
                     SearchField(query, { query = it }, "Rechercher dans mes applis")
@@ -372,16 +431,16 @@ fun HomeScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
             }
             if (apps.isEmpty()) item(key = "__empty", span = full) { EmptyState() }
             else if (shown.isEmpty()) item(key = "__none", span = full) {
-                Text("Aucun résultat pour « $query »", Modifier.padding(16.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Aucun résultat pour « $query »", Modifier.fillMaxWidth().padding(24.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }
-            items(shown, key = { it.pkg }) { c ->
+            itemsIndexed(shown, key = { _, c -> c.pkg }) { index, c ->
                 val dragging = dragKey == c.pkg
                 DisposableEffect(c.pkg) { onDispose { bounds.remove(c.pkg) } }
                 val measure = Modifier.onGloballyPositioned {
@@ -390,6 +449,8 @@ fun HomeScreen(
                 LauncherIcon(
                     c,
                     pressed = pressedKey == c.pkg,
+                    selecting = selecting, selected = c.pkg in selected,
+                    enterIndex = if (intro) index else -1,
                     modifier = if (dragging) Modifier
                         .zIndex(1f)
                         .then(measure)
@@ -415,25 +476,30 @@ fun HomeScreen(
             onChange = ::save,
             onPlay = { editing = null; play(c) },
             onStop = {
-                scope.launch(Dispatchers.IO) { Controller.stop(c) }
-                scope.launch { snackbar.showSnackbar("${c.label} arrêté") }
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { Controller.stop(c) }
+                        snackbar.showSnackbar("${c.label} arrêté")
+                    } catch (_: ShellException) { snackbar.showSnackbar("Shizuku s'est interrompu : ${c.label} n'a peut-être pas été arrêté") }
+                }
             },
             onRemove = {
                 editing = null
                 removeApp(c, withUndo = true)
             },
+            onUninstall = { editing = null; uninstall(c) },
             onEditLink = { editing = null; linkEdit = LinkDraft(c, c.label, c.url) },
             onDismiss = { editing = null },
         )
     }
 
-    if (secureOpen) {
+    if (secure.isOpen) {
         SecureDialog(
-            title = secureTitle,
-            status = secureStatus,
-            running = secureRunning,
-            onStart = { runSecure(secureCleanup) },
-            onDismiss = { secureOpen = false; secureStatus = null; secureTitle = "Appliquer et sécuriser"; secureCleanup = false },
+            title = secure.title,
+            status = secure.status,
+            running = secure.running,
+            onStart = { secure.start(store) },
+            onDismiss = { secure.close() },
         )
     }
 
@@ -471,13 +537,15 @@ fun HomeScreen(
             onToggle = { app ->
                 repairPicking = false
                 scope.launch {
-                    val text = withContext(Dispatchers.IO) {
-                        val before = Controller.diagnose(app.pkg)
-                        Controller.forceReset(store, app.pkg)
-                        Shell.run("am", "force-stop", app.pkg)
-                        "${app.label}\n\nAvant :\n$before\n\nAprès :\n${Controller.diagnose(app.pkg)}"
-                    }
-                    repairResult = text
+                    try {
+                        val text = withContext(Dispatchers.IO) {
+                            val before = Controller.diagnose(app.pkg)
+                            Controller.forceReset(store, app.pkg)
+                            Shell.run("am", "force-stop", app.pkg)
+                            "${app.label}\n\nAvant :\n$before\n\nAprès :\n${Controller.diagnose(app.pkg)}"
+                        }
+                        repairResult = text
+                    } catch (_: ShellException) { snackbar.showSnackbar("Shizuku s'est interrompu : réparation incomplète") }
                 }
             },
             onDismiss = { repairPicking = false },
@@ -499,6 +567,8 @@ fun HomeScreen(
         )
     }
 
+    if (updateOpen) UpdateDialog(onDismiss = { updateOpen = false })
+
     if (picking) {
         PickerDialog(
             added = apps.map { it.pkg }.toSet(),
@@ -506,6 +576,21 @@ fun HomeScreen(
                 val existing = apps.firstOrNull { it.pkg == app.pkg }
                 if (existing != null) removeApp(existing, withUndo = false)
                 else save(AppConfig(app.pkg, app.label, noAudioFocus = app.isGame))
+            },
+            onAddAll = { selected ->
+                val newConfigs = unselectedApps(selected, apps.map { it.pkg }.toSet()).map {
+                    AppConfig(it.pkg, it.label, noAudioFocus = it.isGame)
+                }
+                newConfigs.forEach { store.save(it) }
+                refresh()
+                scope.launch {
+                    // Les réglages sont appliqués en série, comme pour un ajout individuel.
+                    shell {
+                        newConfigs.forEach { config ->
+                            store.load().firstOrNull { it.pkg == config.pkg }?.let { Controller.apply(store, it) }
+                        }
+                    }
+                }
             },
             onAddLink = { picking = false; linkEdit = LinkDraft(null, "", "") },
             onDismiss = { picking = false },

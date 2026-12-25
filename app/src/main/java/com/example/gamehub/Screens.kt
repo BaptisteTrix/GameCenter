@@ -9,7 +9,10 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,6 +24,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,6 +37,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 data class InstalledApp(val pkg: String, val label: String, val isGame: Boolean)
+
+internal fun filterInstalledApps(apps: List<InstalledApp>, query: String, gamesOnly: Boolean): List<InstalledApp> =
+    apps.filter { (!gamesOnly || it.isGame) && (query.isBlank() || it.label.contains(query, ignoreCase = true)) }
+
+internal fun unselectedApps(shown: List<InstalledApp>, added: Set<String>): List<InstalledApp> =
+    shown.filterNot { it.pkg in added }
 
 @Suppress("DEPRECATION")
 fun loadInstalledApps(ctx: Context): List<InstalledApp> {
@@ -81,7 +94,7 @@ fun LinkDialog(draft: LinkDraft, onSave: (name: String, url: String, browser: St
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+        icon = { Icon(Icons.Rounded.Link, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
         title = { Text(if (draft.existing == null) "Ajouter un lien" else "Modifier le lien") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -130,7 +143,7 @@ fun LinkDialog(draft: LinkDraft, onSave: (name: String, url: String, browser: St
             }
         },
         confirmButton = {
-            TextButton(
+            Button(
                 enabled = url.isNotBlank(),
                 onClick = {
                     val u = normalizeUrl(url)
@@ -152,6 +165,7 @@ fun PickerDialog(
     onDismiss: () -> Unit,
     title: String = "Ajouter des applis",
     showLink: Boolean = true,
+    onAddAll: ((List<InstalledApp>) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val installed by produceState<List<InstalledApp>?>(null) {
@@ -161,21 +175,37 @@ fun PickerDialog(
     var gamesOnly by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
                 TopAppBar(
-                    title = { Text(title) },
+                    title = { Text(title, fontWeight = FontWeight.Bold) },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        actionIconContentColor = MaterialTheme.colorScheme.primary,
+                    ),
                     navigationIcon = {
                         IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Fermer") }
                     },
-                    actions = { TextButton(onClick = onDismiss) { Text("Terminé") } },
+                    actions = { TextButton(onClick = onDismiss) { Text("Terminé", color = MaterialTheme.colorScheme.primary) } },
                 )
                 if (showLink) ListItem(
                     headlineContent = { Text("Ajouter un lien web") },
                     supportingContent = { Text("Un site ou un jeu en ligne, ouvert dans Brave") },
-                    leadingContent = { Icon(Icons.Rounded.Link, contentDescription = null) },
-                    trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-                    modifier = Modifier.clickable(onClick = onAddLink),
+                    leadingContent = {
+                        Box(
+                            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Link, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        }
+                    },
+                    trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.30f), RoundedCornerShape(16.dp))
+                        .clickable(onClick = onAddLink),
                 )
                 SearchField(query, { query = it }, "Rechercher une appli", Modifier.padding(horizontal = 16.dp))
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -188,8 +218,23 @@ fun PickerDialog(
                 if (list == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 } else {
-                    val shown = list.filter {
-                        (!gamesOnly || it.isGame) && (query.isBlank() || it.label.contains(query, ignoreCase = true))
+                    val shown = filterInstalledApps(list, query, gamesOnly)
+                    if (onAddAll != null) {
+                        val missing = unselectedApps(shown, added)
+                        FilledTonalButton(
+                            onClick = { onAddAll(missing) },
+                            enabled = missing.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(Icons.Rounded.DoneAll, null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (shown.isNotEmpty() && missing.isEmpty()) "Tout est sélectionné"
+                                else if (missing.isEmpty()) "Tout sélectionner"
+                                else "Tout sélectionner (${missing.size})",
+                            )
+                        }
                     }
                     if (shown.isEmpty()) {
                         Text(
@@ -198,19 +243,33 @@ fun PickerDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+                    LazyColumn(
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         items(shown, key = { it.pkg }) { app ->
                             val isAdded = app.pkg in added
                             val sub: (@Composable () -> Unit)? = if (app.isGame) { { Text("Jeu") } } else null
                             ListItem(
-                                headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
                                 supportingContent = sub,
                                 leadingContent = { AppIcon(app.pkg, 44.dp) },
                                 trailingContent = {
                                     if (isAdded) Icon(Icons.Rounded.CheckCircle, "Ajoutée", tint = MaterialTheme.colorScheme.primary)
                                     else Icon(Icons.Rounded.AddCircleOutline, "Ajouter", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 },
-                                modifier = Modifier.clickable { onToggle(app) },
+                                colors = ListItemDefaults.colors(
+                                    containerColor = if (isAdded) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                                ),
+                                modifier = Modifier.clip(RoundedCornerShape(14.dp))
+                                    .border(
+                                        1.dp,
+                                        if (isAdded) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                        else MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(14.dp),
+                                    )
+                                    .clickable { onToggle(app) },
                             )
                         }
                     }
@@ -225,7 +284,7 @@ fun PickerDialog(
 fun SecureDialog(title: String, status: String?, running: Boolean, onStart: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = { if (!running) onDismiss() },
-        icon = { Icon(Icons.Rounded.Shield, contentDescription = null) },
+        icon = { Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text(title) },
         text = {
             Column {
@@ -252,7 +311,7 @@ fun SecureDialog(title: String, status: String?, running: Boolean, onStart: () -
             }
         },
         confirmButton = {
-            if (!running) TextButton(onClick = onStart) { Text(if (status == null) "Lancer" else "Relancer") }
+            if (!running) Button(onClick = onStart) { Text(if (status == null) "Lancer" else "Relancer") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !running) { Text("Fermer") }
@@ -269,13 +328,25 @@ fun SettingsSheet(
     onPlay: () -> Unit,
     onStop: () -> Unit,
     onRemove: () -> Unit,
+    onUninstall: () -> Unit,
     onEditLink: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                ItemIcon(c, 56.dp)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF20344C), Color(0xFF292043))))
+                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ItemIcon(c, 60.dp)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(c.label, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -284,10 +355,10 @@ fun SettingsSheet(
                 }
             }
             Row(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onPlay, modifier = Modifier.weight(1f)) {
+                Button(onClick = onPlay, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
                     Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Jouer")
                 }
-                OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
                     Icon(Icons.Rounded.Stop, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Arrêter")
                 }
             }
@@ -302,7 +373,7 @@ fun SettingsSheet(
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
                 )
             }
-            HorizontalDivider()
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
             SectionTitle("Audio")
             SettingRow(Icons.Rounded.MusicNote, "Garder ma musique",
@@ -317,6 +388,12 @@ fun SettingsSheet(
                 "Économise la batterie quand l'appli est fermée", c.restrictBackground) { onChange(c.copy(restrictBackground = it)) }
             SettingRow(Icons.Rounded.DoNotDisturbOn, "Ne pas déranger",
                 "Activé au lancement, désactivé avec « Arrêter »", c.dnd) { onChange(c.copy(dnd = it)) }
+
+            if (!c.isLink) {
+                SectionTitle("Réseau")
+                SettingRow(Icons.Rounded.WifiOff, "Couper Internet (plus de pubs)",
+                    "Bloque le Wi-Fi et les données de cette appli. Les jeux en ligne ne marcheront plus.", c.blockNet) { onChange(c.copy(blockNet = it)) }
+            }
 
             SectionTitle("Mode jeu")
             val modes = listOf("standard" to "Standard", "performance" to "Perf.", "battery" to "Batterie")
@@ -336,12 +413,34 @@ fun SettingsSheet(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )
 
-            TextButton(
+            SectionTitle("Supprimer")
+            OutlinedButton(
                 onClick = onRemove,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
             ) {
-                Icon(Icons.Rounded.Delete, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Retirer de GameHub")
+                Icon(Icons.Rounded.RemoveCircleOutline, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Retirer de la bibliothèque")
+            }
+            // Un lien web n'est pas une appli installée : rien à désinstaller.
+            if (!c.isLink) {
+                val ctx = LocalContext.current
+                val canUninstall = remember(c.pkg) { Controller.canUninstall(ctx, c.pkg) }
+                Button(
+                    onClick = onUninstall,
+                    enabled = canUninstall,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Rounded.DeleteForever, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Désinstaller du téléphone")
+                }
+                if (!canUninstall) Text(
+                    "Appli système ou déjà désinstallée : seul le retrait de la bibliothèque est possible.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                )
             }
         }
     }

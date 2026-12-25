@@ -1,0 +1,46 @@
+name: Publish GameHub update
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and build APK
+        run: chmod +x gradlew && ./gradlew testDebugUnitTest assembleRelease
+      - name: Sign and publish version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GAMEHUB_KEYSTORE_BASE64: ${{ secrets.GAMEHUB_KEYSTORE_BASE64 }}
+          GAMEHUB_STORE_PASSWORD: ${{ secrets.GAMEHUB_STORE_PASSWORD }}
+          GAMEHUB_KEY_ALIAS: ${{ secrets.GAMEHUB_KEY_ALIAS }}
+          GAMEHUB_KEY_PASSWORD: ${{ secrets.GAMEHUB_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$GAMEHUB_KEYSTORE_BASE64" || -z "$GAMEHUB_STORE_PASSWORD" || -z "$GAMEHUB_KEY_ALIAS" || -z "$GAMEHUB_KEY_PASSWORD" ]]; then
+            echo "Configure the four GAMEHUB_* signing secrets (see UPDATE.md)."
+            exit 1
+          fi
+          code=$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+).*$/\1/p' app/build.gradle.kts)
+          version=$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*$/\1/p' app/build.gradle.kts)
+          [[ "$code" =~ ^[1-9][0-9]*$ && "$GITHUB_REF_NAME" == "v$version" ]]
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          [[ -x "$signer" ]]
+          tools=$(dirname "$signer")
+          umask 077
+          keystore="$RUNNER_TEMP/gamehub-release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$GAMEHUB_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          aligned="$RUNNER_TEMP/gamehub-aligned.apk"
+          "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$aligned"
+          apk="GameHub-$code.apk"
+          "$signer" sign --ks "$keystore" --ks-key-alias "$GAMEHUB_KEY_ALIAS" --ks-pass env:GAMEHUB_STORE_PASSWORD --key-pass env:GAMEHUB_KEY_PASSWORD --out "$apk" "$aligned"
+          "$signer" verify --verbose "$apk"
+          gh release create "$GITHUB_REF_NAME" "$apk" --verify-tag --title "GameHub $version" --generate-notes
