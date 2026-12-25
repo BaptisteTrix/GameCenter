@@ -40,6 +40,36 @@ class HomeGesturesTest {
         rule.waitForIdle()
     }
 
+    @Test fun libraryOverviewCountsAppsAndLinks() {
+        rule.onNodeWithText("5 applications  •  1 lien web").assertIsDisplayed()
+    }
+
+    @Test fun searchStillFiltersAndClears() {
+        rule.onNode(hasSetTextAction()).performTextInput("Charl")
+        rule.onNodeWithText("Charlie").assertIsDisplayed()
+        rule.onNodeWithText("Alpha").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Effacer").performClick()
+        rule.onNodeWithText("Alpha").assertIsDisplayed()
+    }
+
+    @Test fun multiSelectionKeepsNetworkAndAudioControls() {
+        rule.onNodeWithContentDescription("Sélectionner plusieurs").performClick()
+        rule.onNodeWithContentDescription("Tout sélectionner").performClick()
+        rule.onNodeWithText("Couper Internet").performClick()
+        rule.waitForIdle()
+        assertEquals(true, store.load().filterNot { it.isLink }.all { it.blockNet })
+        assertEquals(false, store.load().first { it.isLink }.blockNet)
+        rule.onNodeWithText("Couper le son").performClick()
+        rule.waitForIdle()
+        assertEquals(true, store.load().all { it.mute })
+        rule.onNodeWithText("Rétablir Internet").performClick()
+        rule.waitForIdle()
+        assertEquals(true, store.load().none { it.blockNet })
+        rule.onNodeWithText("Remettre le son").performClick()
+        rule.waitForIdle()
+        assertEquals(true, store.load().none { it.mute })
+    }
+
     @Test fun tapLaunchesApp() {
         rule.onNodeWithText("Bravo").performTouchInput { click() }
         // Pas d'appli réelle dans Robolectric : le lancement échoue et affiche ce message.

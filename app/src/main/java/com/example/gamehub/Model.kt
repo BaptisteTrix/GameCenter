@@ -18,6 +18,7 @@ data class AppConfig(
     val gameMode: String = "standard",    // standard | performance | battery
     val url: String = "",                 // lien web (vide pour une appli)
     val browser: String = "",             // navigateur qui ouvre le lien
+    val blockNet: Boolean = false,        // coupe l'accès à Internet de l'appli (plus de pubs)
 ) {
     val isLink: Boolean get() = url.isNotEmpty()
     /** Paquet sur lequel appliquer les réglages : le navigateur pour un lien. */
@@ -45,7 +46,8 @@ class Store(ctx: Context) {
         if (f.size < 8) null else AppConfig(f[0], f[1], f[2].toBoolean(), f[3].toBoolean(),
             f[4].toBoolean(), f[5].toBoolean(), f[6].toBoolean(), f[7],
             url = f.getOrNull(8)?.let { URLDecoder.decode(it, "UTF-8") } ?: "",
-            browser = f.getOrNull(9) ?: "")
+            browser = f.getOrNull(9) ?: "",
+            blockNet = f.getOrNull(10)?.toBoolean() ?: false)
     }.let { list ->
         // Ordre choisi par glisser-déposer ; les applis sans position vont à la fin, par nom.
         val idx = orderSp.getString("order", "")!!.split(",").withIndex().associate { it.value to it.index }
@@ -56,7 +58,7 @@ class Store(ctx: Context) {
 
     fun save(c: AppConfig) = sp.edit().putString(c.pkg,
         listOf(c.pkg, c.label.replace("|", " "), c.mute, c.noAudioFocus, c.blockMic,
-            c.restrictBackground, c.dnd, c.gameMode, URLEncoder.encode(c.url, "UTF-8"), c.browser)
+            c.restrictBackground, c.dnd, c.gameMode, URLEncoder.encode(c.url, "UTF-8"), c.browser, c.blockNet)
             .joinToString("|")).apply()
 
     fun remove(pkg: String) = sp.edit().remove(pkg).apply()
