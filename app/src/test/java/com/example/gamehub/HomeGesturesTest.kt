@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -77,12 +78,18 @@ class HomeGesturesTest {
         rule.waitUntil(5000) { rule.onAllNodesWithText("Retirer de la bibliothèque").fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /** Action du bouton, sans passer par des coordonnées : dans Robolectric, le toucher simulé n'atteint pas la feuille. */
+    private fun press(label: String) {
+        rule.onNodeWithText(label).performScrollTo().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+    }
+
     private fun inLibrary(pkg: String) = Store(ctx).load().any { it.pkg == pkg }
 
     @Test fun removeFromLibraryKeepsAppInstalled() {
         install("pkg.charlie")
         openSettings("Charlie")
-        rule.onNodeWithText("Retirer de la bibliothèque").performScrollTo().performClick()
+        press("Retirer de la bibliothèque")
         rule.waitForIdle()
         assertFalse(inLibrary("pkg.charlie"))
         assertTrue(Controller.isInstalled(ctx, "pkg.charlie"))
@@ -92,7 +99,7 @@ class HomeGesturesTest {
     private fun startUninstall(): Intent {
         install("pkg.charlie")
         openSettings("Charlie")
-        rule.onNodeWithText("Désinstaller du téléphone").performScrollTo().performClick()
+        press("Désinstaller du téléphone")
         rule.waitForIdle()
         val i = shadowOf(rule.activity).nextStartedActivityForResult.intent
         assertEquals("package:pkg.charlie", i.dataString)
