@@ -3,6 +3,8 @@ package com.example.gamehub
 import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
 
+class ShellException(cause: Throwable) : Exception("Shizuku s'est interrompu", cause)
+
 enum class ShizukuState { NOT_RUNNING, NO_PERMISSION, READY }
 
 /** Exécute des commandes shell via Shizuku (droits ADB). */
@@ -17,7 +19,12 @@ object Shell {
 
     fun available(): Boolean = state() == ShizukuState.READY
 
-    fun run(vararg cmd: String): String {
+    /** Lève [ShellException] si Shizuku s'arrête pendant la commande. */
+    fun run(vararg cmd: String): String = try { exec(cmd) } catch (e: Exception) {
+        throw ShellException(e)
+    }
+
+    private fun exec(cmd: Array<out String>): String {
         // Shizuku.newProcess est privée depuis l'API 13 : appel par réflexion (méthode courante).
         val m = Shizuku::class.java.getDeclaredMethod(
             "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java

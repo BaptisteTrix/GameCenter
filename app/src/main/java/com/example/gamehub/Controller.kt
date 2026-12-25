@@ -63,28 +63,34 @@ object Controller {
      * modifié, et ne remet « par défaut » que ce qu'il avait lui-même modifié. Une appli sans réglage actif
      * n'est jamais modifiée. À appeler hors du thread UI.
      */
+    @Synchronized
     fun apply(store: Store, c: AppConfig) {
         val pkg = c.target  // pour un lien : le navigateur
         if (pkg.isEmpty() || !Shell.available()) return
         // Plusieurs éléments peuvent partager un paquet (liens → Brave) : un réglage reste actif si l'un d'eux le veut.
         val users = store.load().filter { it.target == pkg }.ifEmpty { listOf(c) }
         val applied = store.appliedOps(pkg).toMutableSet()
-        for (name in OPS) {
-            if (users.any { wants(it, name) }) { op(pkg, name, true); applied += name }
-            else if (name in applied) { op(pkg, name, false); applied -= name }
+        try {
+            // Noté avant d'activer, effacé après avoir défait : si Shizuku s'arrête au milieu, on saura quoi défaire.
+            for (name in OPS) {
+                if (users.any { wants(it, name) }) { applied += name; op(pkg, name, true) }
+                else if (name in applied) { op(pkg, name, false); applied -= name }
+            }
+            // Mode jeu : seulement s'il n'est pas « standard » (Best-effort, dépend du constructeur).
+            val mode = users.map { it.gameMode }.firstOrNull { it != "standard" }
+            if (mode != null) { applied += "GAME"; Shell.run("cmd", "game", "mode", mode, pkg) }
+            else if ("GAME" in applied) { Shell.run("cmd", "game", "reset", pkg); applied -= "GAME" }
+            // Réseau : un lien ne le coupe jamais, mais ne le rétablit pas non plus si l'appli elle-même le coupe.
+            val blockNet = users.any { it.blockNet && !it.isLink }
+            if (blockNet) { applied += "NET"; setNetworkBlocked(pkg, true) }
+            else if ("NET" in applied) { setNetworkBlocked(pkg, false); applied -= "NET" }
+        } finally {
+            if (applied.isEmpty()) store.clearApplied(pkg) else store.setApplied(pkg, applied)
         }
-        // Mode jeu : seulement s'il n'est pas « standard » (Best-effort, dépend du constructeur).
-        val mode = users.map { it.gameMode }.firstOrNull { it != "standard" }
-        if (mode != null) { Shell.run("cmd", "game", "mode", mode, pkg); applied += "GAME" }
-        else if ("GAME" in applied) { Shell.run("cmd", "game", "reset", pkg); applied -= "GAME" }
-        // Réseau : jamais pour un lien (ce serait couper tout le navigateur).
-        val blockNet = !c.isLink && users.any { it.blockNet && !it.isLink }
-        if (blockNet) { setNetworkBlocked(pkg, true); applied += "NET" }
-        else if ("NET" in applied) { setNetworkBlocked(pkg, false); applied -= "NET" }
-        if (applied.isEmpty()) store.clearApplied(pkg) else store.setApplied(pkg, applied)
     }
 
     /** Défait uniquement ce que GameHub avait modifié (quand on retire l'appli). */
+    @Synchronized
     fun reset(store: Store, pkg: String) {
         if (pkg.isEmpty() || !Shell.available()) return
         if (store.hasAppliedRecord(pkg)) {
@@ -100,6 +106,7 @@ object Controller {
     }
 
     /** Réparation manuelle : remet TOUS les AppOps de l'appli par défaut, quoi qu'il s'y trouve. */
+    @Synchronized
     fun forceReset(store: Store, pkg: String) {
         if (pkg.isEmpty() || !Shell.available()) return
         Shell.run("appops", "reset", pkg)

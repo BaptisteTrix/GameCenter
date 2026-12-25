@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -89,15 +90,20 @@ class MainActivity : ComponentActivity() {
 }
 
 
-/** Remet par défaut les applis retirées, sauf si une appli ou un lien de la liste utilise encore ce paquet. */
+/**
+ * Remet par défaut les applis retirées, sauf si une appli ou un lien de la liste utilise encore ce paquet.
+ * À appeler hors du thread UI.
+ */
 fun flushResets(store: Store) {
-    if (!Shell.available()) return
-    val inUse = store.load().map { it.target }.toSet()
-    store.pendingResets().forEach { pkg ->
-        if (pkg !in inUse) Controller.reset(store, pkg)
-        // Paquet encore utilisé (ex. Brave) : on ne garde que les réglages voulus par les éléments restants.
-        else store.load().firstOrNull { it.target == pkg }?.let { Controller.apply(store, it) }
-        store.clearPendingReset(pkg)
+    if (store.pendingResets().isEmpty() || !Shell.available()) return
+    synchronized(Controller) {
+        val apps = store.load()
+        store.pendingResets().forEach { pkg ->
+            // Paquet encore utilisé (ex. Brave) : on ne garde que les réglages voulus par les éléments restants.
+            val user = apps.firstOrNull { it.target == pkg }
+            if (user == null) Controller.reset(store, pkg) else Controller.apply(store, user)
+            store.clearPendingReset(pkg)
+        }
     }
 }
 
@@ -119,13 +125,9 @@ fun HomeScreen(
     var picking by remember { mutableStateOf(false) }
     var updateOpen by remember { mutableStateOf(false) }
     var showShizuku by remember { mutableStateOf(false) }
-    var secureOpen by remember { mutableStateOf(false) }
     var repairPicking by remember { mutableStateOf(false) }
     var repairResult by remember { mutableStateOf<String?>(null) }
-    var secureStatus by remember { mutableStateOf<String?>(null) }
-    var secureRunning by remember { mutableStateOf(false) }
-    var secureTitle by remember { mutableStateOf("Appliquer et sécuriser") }
-    var secureCleanup by remember { mutableStateOf(false) }
+    val secure = viewModel<SecureRunner>()
     var linkEdit by remember { mutableStateOf<LinkDraft?>(null) }
     LaunchedEffect(sharedLink) {
         if (sharedLink != null) { linkEdit = sharedLink; onSharedConsumed() }
@@ -157,7 +159,9 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         while (pollShizuku) {
             shizuku = Shell.state()
-            if (shizuku == ShizukuState.READY) flushResets(store)
+            if (shizuku == ShizukuState.READY) try {
+                withContext(Dispatchers.IO) { flushResets(store) }
+            } catch (_: ShellException) {}  // Shizuku vient de s'arrêter : on réessaiera
             delay(2000)
         }
     }
@@ -170,6 +174,12 @@ fun HomeScreen(
     }
 
     fun refresh() { apps = store.load() }
+    /** Commandes Shizuku hors du thread UI ; si Shizuku s'arrête en route, prévient au lieu de planter. */
+    suspend fun shell(block: () -> Unit) {
+        try { withContext(Dispatchers.IO) { block() } } catch (_: ShellException) {
+            scope.launch { snackbar.showSnackbar("Shizuku s'est interrompu : réglages peut-être incomplets") }
+        }
+    }
     /** Applique un réglage à toutes les applis sélectionnées : tout activer, ou tout désactiver si déjà actif partout. */
     fun bulk(netOnly: Boolean) {
         val targets = apps.filter { it.pkg in selected && !(netOnly && it.isLink) }
@@ -178,7 +188,7 @@ fun HomeScreen(
         val updated = targets.map { if (netOnly) it.copy(blockNet = enable) else it.copy(mute = enable) }
         updated.forEach { store.save(it) }
         refresh()
-        scope.launch(Dispatchers.IO) { updated.forEach { Controller.apply(store, it) } }
+        scope.launch { shell { updated.forEach { Controller.apply(store, it) } } }
         scope.launch {
             val what = if (netOnly) (if (enable) "Internet coupé" else "Internet rétabli") else (if (enable) "Son coupé" else "Son rétabli")
             snackbar.showSnackbar("$what pour ${updated.size} élément${if (updated.size > 1) "s" else ""}")
@@ -191,103 +201,29 @@ fun HomeScreen(
     }
     fun save(c: AppConfig) {
         store.save(c); refresh()
-        scope.launch(Dispatchers.IO) { Controller.apply(store, c) }
+        scope.launch { shell { Controller.apply(store, c) } }
     }
     fun play(c: AppConfig) {
         scope.launch {
-            withContext(Dispatchers.IO) { Controller.prepare(store, c) }
+            shell { Controller.prepare(store, c) }
             if (!Controller.open(ctx, c)) snackbar.showSnackbar("Impossible de lancer ${c.label}")
         }
     }
     fun isApp(key: Any): Boolean = key is String && apps.any { it.pkg == key }
-
-    /**
-     * cleanup = false : « Appliquer et sécuriser » (réapplique tout, coupe toujours les options dev).
-     * cleanup = true  : après retrait d'une appli — remet seulement celle-ci par défaut, ne touche pas aux autres,
-     *                   et ne coupe les options dev que si c'est GameHub qui les a allumées.
-     */
-    fun runSecure(cleanup: Boolean = false) {
-        if (secureRunning) return
-        secureRunning = true
-        secureCleanup = cleanup
-        scope.launch {
-            var enabledByUs = false
-            try {
-                // 1. Autorisation unique (nécessite Shizuku une première fois).
-                if (!DevMode.hasPermission(ctx)) {
-                    if (Shell.available()) withContext(Dispatchers.IO) { DevMode.grantPermission(ctx) }
-                    if (!DevMode.hasPermission(ctx)) {
-                        secureStatus = "Configuration unique : démarre Shizuku, autorise GameHub, puis relance."
-                        return@launch
-                    }
-                }
-                // 2. Options développeur ON, puis attente de Shizuku.
-                if (!Shell.available()) {
-                    secureStatus = "Activation des options développeur…"
-                    DevMode.set(ctx, true)
-                    enabledByUs = true
-                    delay(1500)
-                    if (Shell.state() == ShizukuState.NO_PERMISSION) {
-                        try { Shizuku.requestPermission(1) } catch (_: Throwable) {}
-                    } else if (Shell.state() == ShizukuState.NOT_RUNNING) {
-                        secureStatus = "Ouvre Shizuku et appuie sur Start (j'attends jusqu'à 90 s)…"
-                        Controller.open(ctx, "moe.shizuku.privileged.api")
-                    }
-                    var waited = 0
-                    while (!Shell.available() && waited < 90) { delay(1000); waited++ }
-                    if (!Shell.available()) {
-                        secureStatus = "Shizuku n'a pas démarré. Les options développeur sont restées activées : " +
-                            "réessaie, ou coupe-les à la main."
-                        return@launch
-                    }
-                    // Revient sur GameHub.
-                    ctx.startActivity(
-                        android.content.Intent(ctx, MainActivity::class.java)
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                    )
-                }
-                // 3. Travail avec Shizuku.
-                if (cleanup) {
-                    secureStatus = "Remise à zéro de l'appli retirée…"
-                    withContext(Dispatchers.IO) { flushResets(store) }  // les autres applis ne sont pas touchées
-                } else {
-                    secureStatus = "Application des réglages (${apps.size})…"
-                    withContext(Dispatchers.IO) { flushResets(store); apps.forEach { Controller.apply(store, it) } }
-                }
-                // 4. Options développeur OFF.
-                if (!cleanup || enabledByUs) {
-                    secureStatus = "Désactivation des options développeur…"
-                    delay(500)
-                    DevMode.set(ctx, false)
-                }
-                secureStatus = if (cleanup) "Terminé ✓ L'appli retirée est remise à zéro, les autres sont inchangées."
-                    else "Terminé ✓ Réglages appliqués, options développeur coupées. Tu peux ouvrir ta banque."
-            } catch (e: Throwable) {
-                secureStatus = "Erreur : ${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                secureRunning = false
-            }
-        }
-    }
 
     /** Retire une appli : remise à zéro immédiate si Shizuku tourne, sinon assistant automatique, sinon différée. */
     fun removeApp(c: AppConfig, withUndo: Boolean) {
         forget(c)
         when {
             Shell.available() -> {
-                scope.launch(Dispatchers.IO) { flushResets(store) }
+                scope.launch { shell { flushResets(store) } }
                 if (withUndo) scope.launch {
                     val r = snackbar.showSnackbar("${c.label} retiré, réglages remis par défaut",
                         actionLabel = "Annuler", duration = SnackbarDuration.Short)
                     if (r == SnackbarResult.ActionPerformed) save(c)
                 }
             }
-            DevMode.hasPermission(ctx) -> {
-                secureTitle = "Nettoyage de ${c.label}"
-                secureStatus = "Démarrage…"
-                secureOpen = true
-                runSecure(cleanup = true)
-            }
+            DevMode.hasPermission(ctx) -> secure.openCleanup(c.label, store)
             else -> scope.launch {
                 snackbar.showSnackbar("${c.label} retiré. Réglages remis par défaut au prochain démarrage de Shizuku.")
             }
@@ -343,7 +279,7 @@ fun HomeScreen(
                         IconButton(onClick = { selecting = true; selected = emptySet() }) {
                             Icon(Icons.Rounded.Checklist, contentDescription = "Sélectionner plusieurs")
                         }
-                        IconButton(onClick = { secureTitle = "Appliquer et sécuriser"; secureCleanup = false; secureOpen = true }) {
+                        IconButton(onClick = { secure.open() }) {
                             Icon(Icons.Rounded.Shield, contentDescription = "Appliquer et sécuriser")
                         }
                         ShizukuBadge(shizuku, onClick = { showShizuku = true })
@@ -540,8 +476,12 @@ fun HomeScreen(
             onChange = ::save,
             onPlay = { editing = null; play(c) },
             onStop = {
-                scope.launch(Dispatchers.IO) { Controller.stop(c) }
-                scope.launch { snackbar.showSnackbar("${c.label} arrêté") }
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { Controller.stop(c) }
+                        snackbar.showSnackbar("${c.label} arrêté")
+                    } catch (_: ShellException) { snackbar.showSnackbar("Shizuku s'est interrompu : ${c.label} n'a peut-être pas été arrêté") }
+                }
             },
             onRemove = {
                 editing = null
@@ -553,13 +493,13 @@ fun HomeScreen(
         )
     }
 
-    if (secureOpen) {
+    if (secure.isOpen) {
         SecureDialog(
-            title = secureTitle,
-            status = secureStatus,
-            running = secureRunning,
-            onStart = { runSecure(secureCleanup) },
-            onDismiss = { secureOpen = false; secureStatus = null; secureTitle = "Appliquer et sécuriser"; secureCleanup = false },
+            title = secure.title,
+            status = secure.status,
+            running = secure.running,
+            onStart = { secure.start(store) },
+            onDismiss = { secure.close() },
         )
     }
 
@@ -597,13 +537,15 @@ fun HomeScreen(
             onToggle = { app ->
                 repairPicking = false
                 scope.launch {
-                    val text = withContext(Dispatchers.IO) {
-                        val before = Controller.diagnose(app.pkg)
-                        Controller.forceReset(store, app.pkg)
-                        Shell.run("am", "force-stop", app.pkg)
-                        "${app.label}\n\nAvant :\n$before\n\nAprès :\n${Controller.diagnose(app.pkg)}"
-                    }
-                    repairResult = text
+                    try {
+                        val text = withContext(Dispatchers.IO) {
+                            val before = Controller.diagnose(app.pkg)
+                            Controller.forceReset(store, app.pkg)
+                            Shell.run("am", "force-stop", app.pkg)
+                            "${app.label}\n\nAvant :\n$before\n\nAprès :\n${Controller.diagnose(app.pkg)}"
+                        }
+                        repairResult = text
+                    } catch (_: ShellException) { snackbar.showSnackbar("Shizuku s'est interrompu : réparation incomplète") }
                 }
             },
             onDismiss = { repairPicking = false },
@@ -641,10 +583,12 @@ fun HomeScreen(
                 }
                 newConfigs.forEach { store.save(it) }
                 refresh()
-                scope.launch(Dispatchers.IO) {
+                scope.launch {
                     // Les réglages sont appliqués en série, comme pour un ajout individuel.
-                    newConfigs.forEach { config ->
-                        store.load().firstOrNull { it.pkg == config.pkg }?.let { Controller.apply(store, it) }
+                    shell {
+                        newConfigs.forEach { config ->
+                            store.load().firstOrNull { it.pkg == config.pkg }?.let { Controller.apply(store, it) }
+                        }
                     }
                 }
             },

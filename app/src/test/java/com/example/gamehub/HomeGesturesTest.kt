@@ -157,6 +157,14 @@ class HomeGesturesTest {
         rule.onAllNodesWithText("Désinstaller du téléphone").assertCountEquals(0)
     }
 
+    @Test fun secureAssistantOpensAndExplainsFirstSetup() {
+        rule.onNodeWithContentDescription("Appliquer et sécuriser").performClick()
+        rule.onNodeWithText("Lancer").performSemanticsAction(SemanticsActions.OnClick)
+        // Ni Shizuku ni autorisation dans Robolectric : l'assistant s'arrête sans toucher aux options développeur.
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Configuration unique", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(DevMode.isOn(ctx))
+    }
+
     @Test fun longPressDragReorders() {
         val from = rule.onNodeWithText("Alpha").fetchSemanticsNode().boundsInRoot.center
         val to = rule.onNodeWithText("Delta").fetchSemanticsNode().boundsInRoot.center
