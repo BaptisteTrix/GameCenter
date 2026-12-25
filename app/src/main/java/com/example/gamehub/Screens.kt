@@ -269,6 +269,7 @@ fun SettingsSheet(
     onPlay: () -> Unit,
     onStop: () -> Unit,
     onRemove: () -> Unit,
+    onUninstall: () -> Unit,
     onEditLink: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -336,12 +337,34 @@ fun SettingsSheet(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )
 
-            TextButton(
+            SectionTitle("Supprimer")
+            OutlinedButton(
                 onClick = onRemove,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
             ) {
-                Icon(Icons.Rounded.Delete, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Retirer de GameHub")
+                Icon(Icons.Rounded.RemoveCircleOutline, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Retirer de la bibliothèque")
+            }
+            // Un lien web n'est pas une appli installée : rien à désinstaller.
+            if (!c.isLink) {
+                val ctx = LocalContext.current
+                val canUninstall = remember(c.pkg) { Controller.canUninstall(ctx, c.pkg) }
+                Button(
+                    onClick = onUninstall,
+                    enabled = canUninstall,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Rounded.DeleteForever, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Désinstaller du téléphone")
+                }
+                if (!canUninstall) Text(
+                    "Appli système ou déjà désinstallée : seul le retrait de la bibliothèque est possible.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                )
             }
         }
     }

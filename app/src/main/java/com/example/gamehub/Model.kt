@@ -76,4 +76,9 @@ class Store(ctx: Context) {
     }
     fun clearPendingReset(pkg: String) =
         pendingSp.edit().putStringSet("pkgs", pendingResets() - pkg).apply()
+
+    /** Appli désinstallée : plus rien à remettre par défaut, Android a effacé ses réglages avec elle. */
+    fun forgetUninstalled(pkg: String) {
+        remove(pkg); clearApplied(pkg); clearPendingReset(pkg)
+    }
 }

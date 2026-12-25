@@ -3,8 +3,10 @@ package com.example.gamehub
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
@@ -81,6 +83,8 @@ fun flushResets(store: Store) {
     val inUse = store.load().map { it.target }.toSet()
     store.pendingResets().forEach { pkg ->
         if (pkg !in inUse) Controller.reset(store, pkg)
+        // Paquet encore utilisé (ex. Brave) : on ne garde que les réglages voulus par les éléments restants.
+        else store.load().firstOrNull { it.target == pkg }?.let { Controller.apply(store, it) }
         store.clearPendingReset(pkg)
     }
 }
@@ -256,6 +260,25 @@ fun HomeScreen(
         }
     }
 
+    // Désinstallation : on ne retire l'appli de la bibliothèque que si elle a vraiment disparu (l'utilisateur peut annuler).
+    var uninstalling by rememberSaveable { mutableStateOf<String?>(null) }
+    val uninstaller = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val pkg = uninstalling
+        uninstalling = null
+        if (pkg != null && !Controller.isInstalled(ctx, pkg)) {
+            val label = apps.find { it.pkg == pkg }?.label ?: pkg
+            store.forgetUninstalled(pkg); refresh()
+            scope.launch { snackbar.showSnackbar("$label désinstallé") }
+        }
+    }
+    fun uninstall(c: AppConfig) {
+        uninstalling = c.pkg
+        try { uninstaller.launch(Controller.uninstallIntent(c.pkg)) } catch (e: Exception) {
+            uninstalling = null
+            scope.launch { snackbar.showSnackbar("Impossible de désinstaller ${c.label}") }
+        }
+    }
+
     val shown = apps.filter { query.isBlank() || it.label.contains(query, ignoreCase = true) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
@@ -422,6 +445,7 @@ fun HomeScreen(
                 editing = null
                 removeApp(c, withUndo = true)
             },
+            onUninstall = { editing = null; uninstall(c) },
             onEditLink = { editing = null; linkEdit = LinkDraft(c, c.label, c.url) },
             onDismiss = { editing = null },
         )

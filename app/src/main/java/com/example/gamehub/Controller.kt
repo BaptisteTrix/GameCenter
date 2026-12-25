@@ -2,6 +2,7 @@ package com.example.gamehub
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 
@@ -98,6 +99,17 @@ object Controller {
     fun isInstalled(ctx: Context, pkg: String): Boolean = try {
         ctx.packageManager.getPackageInfo(pkg, 0); true
     } catch (e: PackageManager.NameNotFoundException) { false }
+
+    /** Vrai si l'appli est installée et n'est pas une appli système (celles-ci ne se désinstallent pas). */
+    fun canUninstall(ctx: Context, pkg: String): Boolean = try {
+        (ctx.packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM) == 0
+    } catch (e: PackageManager.NameNotFoundException) { false }
+
+    /** Écran de désinstallation d'Android : il demande confirmation, puis rend la main une fois terminé. */
+    @Suppress("DEPRECATION")
+    fun uninstallIntent(pkg: String): Intent =
+        Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.fromParts("package", pkg, null))
+            .putExtra(Intent.EXTRA_RETURN_RESULT, true)
 
     fun openUrl(ctx: Context, url: String, browser: String): Boolean {
         val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
