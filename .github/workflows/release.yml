@@ -2,6 +2,8 @@ name: Publish GameHub update
 on:
   push:
     tags: ['v*']
+  # Publication en un bouton : Actions → Publish GameHub update → Run workflow (crée le tag tout seul).
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -30,7 +32,20 @@ jobs:
           fi
           code=$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+).*$/\1/p' app/build.gradle.kts)
           version=$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*$/\1/p' app/build.gradle.kts)
-          [[ "$code" =~ ^[1-9][0-9]*$ && "$GITHUB_REF_NAME" == "v$version" ]]
+          [[ "$code" =~ ^[1-9][0-9]*$ && -n "$version" ]]
+          tag="v$version"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+              echo "::error::Lance la publication depuis la branche main."
+              exit 1
+            fi
+            if git ls-remote --exit-code origin "refs/tags/$tag" > /dev/null; then
+              echo "::error::$tag existe déjà : augmente versionCode et versionName dans app/build.gradle.kts."
+              exit 1
+            fi
+          else
+            [[ "$GITHUB_REF_NAME" == "$tag" ]]
+          fi
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
           [[ -x "$signer" ]]
           tools=$(dirname "$signer")
@@ -43,4 +58,4 @@ jobs:
           apk="GameHub-$code.apk"
           "$signer" sign --ks "$keystore" --ks-key-alias "$GAMEHUB_KEY_ALIAS" --ks-pass env:GAMEHUB_STORE_PASSWORD --key-pass env:GAMEHUB_KEY_PASSWORD --out "$apk" "$aligned"
           "$signer" verify --verbose "$apk"
-          gh release create "$GITHUB_REF_NAME" "$apk" --verify-tag --title "GameHub $version" --generate-notes
+          gh release create "$tag" "$apk" --target "$GITHUB_SHA" --title "GameHub $version" --generate-notes

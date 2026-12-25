@@ -24,7 +24,8 @@ de runners éphémères ne garantissent pas une clé identique entre deux compil
 
 1. Fusionner les modifications, augmenter `versionCode` et définir `versionName` dans
    `app/build.gradle.kts` (par exemple 3 et "0.3").
-2. Pousser le tag correspondant à cette version, par exemple `v0.3`.
+2. Sur GitHub : Actions → **Publish GameHub update** → **Run workflow**, sur la branche `main`.
+   Le tag (par exemple `v0.3`) est créé automatiquement. Pousser ce tag à la main fonctionne aussi.
 3. Le workflow **Publish GameHub update** construit, teste, signe et publie
    `GameHub-3.apk` dans une release GitHub stable.
 4. Depuis GameHub, toucher **Mettre à jour**, puis **Télécharger** et **Installer**.
