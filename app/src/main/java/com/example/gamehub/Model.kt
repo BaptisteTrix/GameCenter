@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.text.Collator
 
 const val BRAVE = "com.brave.browser"
 
@@ -19,10 +20,34 @@ data class AppConfig(
     val url: String = "",                 // lien web (vide pour une appli)
     val browser: String = "",             // navigateur qui ouvre le lien
     val blockNet: Boolean = false,        // coupe l'accès à Internet de l'appli (plus de pubs)
+    val addedAt: Long = 0,                // date d'ajout à GameHub (0 = inconnue, ajoutée avant la v0.3)
 ) {
     val isLink: Boolean get() = url.isNotEmpty()
     /** Paquet sur lequel appliquer les réglages : le navigateur pour un lien. */
     val target: String get() = if (isLink) browser else pkg
+}
+
+/** Ordre d'affichage de la bibliothèque. */
+enum class SortMode(val label: String) {
+    CUSTOM("Personnalisé"),
+    NAME_ASC("Nom (A → Z)"),
+    NAME_DESC("Nom (Z → A)"),
+    DATE_DESC("Ajout (plus récent d'abord)"),
+    DATE_ASC("Ajout (plus ancien d'abord)"),
+}
+
+/** Trie la liste ; [SortMode.CUSTOM] garde l'ordre de [Store.load], choisi par glisser-déposer. */
+fun List<AppConfig>.sortedFor(mode: SortMode): List<AppConfig> {
+    val collator = Collator.getInstance()  // « É » se range avec « E »
+    val byName = Comparator<AppConfig> { a, b -> collator.compare(a.label, b.label) }
+    return when (mode) {
+        SortMode.CUSTOM -> this
+        SortMode.NAME_ASC -> sortedWith(byName)
+        SortMode.NAME_DESC -> sortedWith(byName.reversed())
+        // Même date (« Tout ajouter ») ou date inconnue : par nom.
+        SortMode.DATE_DESC -> sortedWith(compareByDescending<AppConfig> { it.addedAt }.then(byName))
+        SortMode.DATE_ASC -> sortedWith(compareBy<AppConfig> { it.addedAt }.then(byName))
+    }
 }
 
 /** Brouillon de lien à créer ou modifier. */
@@ -47,7 +72,10 @@ class Store(ctx: Context) {
             f[4].toBoolean(), f[5].toBoolean(), f[6].toBoolean(), f[7],
             url = f.getOrNull(8)?.let { URLDecoder.decode(it, "UTF-8") } ?: "",
             browser = f.getOrNull(9) ?: "",
-            blockNet = f.getOrNull(10)?.toBoolean() ?: false)
+            blockNet = f.getOrNull(10)?.toBoolean() ?: false,
+            // L'identifiant d'un lien contient déjà sa date de création.
+            addedAt = f.getOrNull(11)?.toLongOrNull()?.takeIf { it > 0 }
+                ?: f[0].removePrefix("link:").toLongOrNull() ?: 0)
     }.let { list ->
         // Ordre choisi par glisser-déposer ; les applis sans position vont à la fin, par nom.
         val idx = orderSp.getString("order", "")!!.split(",").withIndex().associate { it.value to it.index }
@@ -56,9 +84,13 @@ class Store(ctx: Context) {
 
     fun saveOrder(pkgs: List<String>) = orderSp.edit().putString("order", pkgs.joinToString(",")).apply()
 
+    var sortMode: SortMode
+        get() = SortMode.entries.firstOrNull { it.name == orderSp.getString("sort", null) } ?: SortMode.CUSTOM
+        set(m) = orderSp.edit().putString("sort", m.name).apply()
+
     fun save(c: AppConfig) = sp.edit().putString(c.pkg,
         listOf(c.pkg, c.label.replace("|", " "), c.mute, c.noAudioFocus, c.blockMic,
-            c.restrictBackground, c.dnd, c.gameMode, URLEncoder.encode(c.url, "UTF-8"), c.browser, c.blockNet)
+            c.restrictBackground, c.dnd, c.gameMode, URLEncoder.encode(c.url, "UTF-8"), c.browser, c.blockNet, c.addedAt)
             .joinToString("|")).apply()
 
     fun remove(pkg: String) = sp.edit().remove(pkg).apply()

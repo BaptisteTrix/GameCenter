@@ -165,6 +165,65 @@ class HomeGesturesTest {
         assertFalse(DevMode.isOn(ctx))
     }
 
+    private fun sortBy(mode: SortMode) {
+        rule.onNodeWithText("Trier :", substring = true).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(mode.label).performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+    }
+
+    /** Vrai si [first] est affiché avant [second] dans la grille. */
+    private fun isBefore(first: String, second: String): Boolean {
+        val a = rule.onNodeWithText(first).fetchSemanticsNode().boundsInRoot
+        val b = rule.onNodeWithText(second).fetchSemanticsNode().boundsInRoot
+        return a.top < b.top || (a.top == b.top && a.left < b.left)
+    }
+
+    @Test fun sortMenuChangesOrderAndIsRemembered() {
+        assertTrue(isBefore("Alpha", "Bravo"))
+        sortBy(SortMode.NAME_DESC)
+        assertTrue(isBefore("Bravo", "Alpha"))
+        assertEquals(SortMode.NAME_DESC, Store(ctx).sortMode)
+        sortBy(SortMode.CUSTOM)
+        assertTrue(isBefore("Alpha", "Bravo"))
+    }
+
+    @Test fun sortsByNameAndDate() {
+        fun app(label: String, at: Long) = AppConfig("pkg.$label", label, addedAt = at)
+        val list = listOf(app("Zoé", 0), app("Écho", 30), app("alpha", 10), app("Fox", 20), app("Bravo", 0))
+        fun order(m: SortMode) = list.sortedFor(m).map { it.label }
+        assertEquals(list.map { it.label }, order(SortMode.CUSTOM))
+        assertEquals(listOf("alpha", "Bravo", "Écho", "Fox", "Zoé"), order(SortMode.NAME_ASC))
+        assertEquals(listOf("Zoé", "Fox", "Écho", "Bravo", "alpha"), order(SortMode.NAME_DESC))
+        assertEquals(listOf("Écho", "Fox", "alpha", "Bravo", "Zoé"), order(SortMode.DATE_DESC))
+        assertEquals(listOf("Bravo", "Zoé", "alpha", "Fox", "Écho"), order(SortMode.DATE_ASC))
+    }
+
+    @Test fun addedDateIsStoredAndOldEntriesStillLoad() {
+        store.save(AppConfig("pkg.new", "Nouvelle", addedAt = 1234))
+        // Ligne enregistrée par la v0.2, sans date.
+        ctx.getSharedPreferences("apps", Context.MODE_PRIVATE).edit()
+            .putString("pkg.old", "pkg.old|Ancienne|true|false|false|false|false|standard|||true").commit()
+        val apps = Store(ctx).load().associateBy { it.pkg }
+        assertEquals(1234L, apps.getValue("pkg.new").addedAt)
+        assertEquals(0L, apps.getValue("pkg.old").addedAt)
+        assertTrue(apps.getValue("pkg.old").mute && apps.getValue("pkg.old").blockNet)
+    }
+
+    @Test fun dragInSortedModeKeepsCustomOrder() {
+        store.saveOrder(listOf("pkg.echo", "pkg.alpha"))
+        val before = Store(ctx).load().map { it.pkg }
+        sortBy(SortMode.NAME_ASC)
+        val node = rule.onNodeWithText("Alpha")
+        node.performTouchInput { down(center); advanceEventTime(800); moveBy(Offset(1f, 0f)) }
+        repeat(20) { node.performTouchInput { moveBy(Offset(10f, 0f)) } }
+        node.performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(before, Store(ctx).load().map { it.pkg })
+        assertTrue(isBefore("Alpha", "Bravo"))
+        rule.onAllNodesWithText("Garder ma musique").assertCountEquals(0)
+    }
+
     @Test fun longPressDragReorders() {
         val from = rule.onNodeWithText("Alpha").fetchSemanticsNode().boundsInRoot.center
         val to = rule.onNodeWithText("Delta").fetchSemanticsNode().boundsInRoot.center
