@@ -119,7 +119,8 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val snackbar = remember { SnackbarHostState() }
-    var apps by remember { mutableStateOf(store.load()) }
+    var sort by remember { mutableStateOf(store.sortMode) }
+    var apps by remember { mutableStateOf(store.load().sortedFor(sort)) }
     var query by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
@@ -173,7 +174,8 @@ fun HomeScreen(
         }
     }
 
-    fun refresh() { apps = store.load() }
+    fun refresh() { apps = store.load().sortedFor(sort) }
+    fun changeSort(m: SortMode) { store.sortMode = m; sort = m; refresh() }
     /** Commandes Shizuku hors du thread UI ; si Shizuku s'arrête en route, prévient au lieu de planter. */
     suspend fun shell(block: () -> Unit) {
         try { withContext(Dispatchers.IO) { block() } } catch (_: ShellException) {
@@ -379,8 +381,10 @@ fun HomeScreen(
 
                     // Appui long atteint.
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    dragKey = key
                     dragStart = bounds[key]?.topLeft ?: return@awaitEachGesture
+                    // Déplacer n'a de sens que dans l'ordre personnalisé : les autres tris ne doivent pas l'écraser.
+                    val canMove = sort == SortMode.CUSTOM
+                    if (canMove) dragKey = key
                     dragDelta = Offset.Zero
                     var moved = false
                     val slop = 12.dp.toPx()
@@ -399,7 +403,7 @@ fun HomeScreen(
                             ch.position.y > size.height - edge -> 14f
                             else -> 0f
                         }
-                        if (!moved) continue
+                        if (!moved || !canMove) continue
                         val cur = bounds[key] ?: continue
                         // Après un échange, on attend que la grille ait replacé l'icône avant d'en chercher un autre.
                         if (cur == waitLayout) continue
@@ -414,7 +418,11 @@ fun HomeScreen(
 
                     autoScroll = 0f
                     dragKey = null
-                    if (moved) store.saveOrder(apps.map { it.pkg }) else editing = key
+                    when {
+                        !moved -> editing = key
+                        canMove -> store.saveOrder(apps.map { it.pkg })
+                        else -> scope.launch { snackbar.showSnackbar("Choisis le tri « ${SortMode.CUSTOM.label} » pour déplacer tes applis") }
+                    }
                 }
             },
         ) {
@@ -425,9 +433,13 @@ fun HomeScreen(
                 item(key = "__search", span = full) {
                     SearchField(query, { query = it }, "Rechercher dans mes applis")
                 }
+                item(key = "__sort", span = full) {
+                    Box(Modifier.fillMaxWidth()) { SortMenu(sort, ::changeSort) }
+                }
                 item(key = "__hint", span = full) {
                     Text(
-                        "Touche pour jouer · appui long pour régler · maintiens et glisse pour déplacer",
+                        "Touche pour jouer · appui long pour régler" +
+                            if (sort == SortMode.CUSTOM) " · maintiens et glisse pour déplacer" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -520,7 +532,7 @@ fun HomeScreen(
         LinkDialog(
             draft = draft,
             onSave = { name, url, browser ->
-                val base = draft.existing ?: AppConfig("link:${System.currentTimeMillis()}", name)
+                val base = draft.existing ?: System.currentTimeMillis().let { AppConfig("link:$it", name, addedAt = it) }
                 save(base.copy(label = name, url = url, browser = browser))
                 linkEdit = null
             },
@@ -575,11 +587,12 @@ fun HomeScreen(
             onToggle = { app ->
                 val existing = apps.firstOrNull { it.pkg == app.pkg }
                 if (existing != null) removeApp(existing, withUndo = false)
-                else save(AppConfig(app.pkg, app.label, noAudioFocus = app.isGame))
+                else save(AppConfig(app.pkg, app.label, noAudioFocus = app.isGame, addedAt = System.currentTimeMillis()))
             },
             onAddAll = { selected ->
+                val now = System.currentTimeMillis()
                 val newConfigs = unselectedApps(selected, apps.map { it.pkg }.toSet()).map {
-                    AppConfig(it.pkg, it.label, noAudioFocus = it.isGame)
+                    AppConfig(it.pkg, it.label, noAudioFocus = it.isGame, addedAt = now)
                 }
                 newConfigs.forEach { store.save(it) }
                 refresh()

@@ -542,3 +542,26 @@ fun EmptyState(modifier: Modifier = Modifier) {
         )
     }
 }
+
+/** Bouton « Trier » et son menu. */
+@Composable
+fun SortMenu(current: SortMode, onSelect: (SortMode) -> Unit, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        AssistChip(
+            onClick = { open = true },
+            label = { Text("Trier : ${current.label}") },
+            leadingIcon = { Icon(Icons.Rounded.Sort, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp)) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            SortMode.entries.forEach { m ->
+                DropdownMenuItem(
+                    text = { Text(m.label) },
+                    onClick = { open = false; onSelect(m) },
+                    trailingIcon = { if (m == current) Icon(Icons.Rounded.Check, contentDescription = "Tri actuel") },
+                )
+            }
+        }
+    }
+}
