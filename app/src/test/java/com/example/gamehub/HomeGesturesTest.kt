@@ -224,6 +224,24 @@ class HomeGesturesTest {
         rule.onAllNodesWithText("Garder ma musique").assertCountEquals(0)
     }
 
+    @Test fun findsAudioBlocksLeftByOldInstall() {
+        val before = """
+            RECORD_AUDIO: ignore
+            RECORD_AUDIO: allow
+            PLAY_AUDIO: deny
+            TAKE_AUDIO_FOCUS: deny; time=+29d11h24m14s61ms ago; rejectTime=+29m43s304ms ago
+            RUN_IN_BACKGROUND: deny
+        """.trimIndent()
+        assertEquals(setOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS"), Controller.audioBlocks(before))
+        assertEquals(emptySet<String>(), Controller.audioBlocks(before.replace("deny", "default")))
+        assertEquals(emptySet<String>(), Controller.audioBlocks("No operations."))
+    }
+
+    @Test fun settingsWarnWhenShizukuIsStopped() {
+        openSettings("Charlie")
+        rule.onNodeWithText("Shizuku n'est pas actif", substring = true).assertExists()
+    }
+
     @Test fun longPressDragReorders() {
         val from = rule.onNodeWithText("Alpha").fetchSemanticsNode().boundsInRoot.center
         val to = rule.onNodeWithText("Delta").fetchSemanticsNode().boundsInRoot.center

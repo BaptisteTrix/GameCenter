@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -252,18 +253,18 @@ fun HomeScreen(
     }
 
     val shown = apps.filter { query.isBlank() || it.label.contains(query, ignoreCase = true) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(
+            TopAppBar(
                 title = {
                     Text(if (selecting) "${selected.size} sélectionnée${if (selected.size > 1) "s" else ""}" else "GameHub",
-                        fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                        fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
-                colors = TopAppBarDefaults.largeTopAppBarColors(
+                colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
@@ -485,6 +486,7 @@ fun HomeScreen(
     apps.find { it.pkg == editing }?.let { c ->
         SettingsSheet(
             c = c,
+            shizukuReady = shizuku == ShizukuState.READY,
             onChange = ::save,
             onPlay = { editing = null; play(c) },
             onStop = {

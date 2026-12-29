@@ -51,6 +51,14 @@ object Controller {
 
     private val OPS = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "RECORD_AUDIO", "RUN_IN_BACKGROUND")
 
+    /**
+     * Blocages audio encore présents dans Android, lus dans la sortie de « appops get ». Sert à retrouver ceux d'un
+     * ancien GameHub, dont le suivi a disparu avec lui. Seulement « deny », la valeur que GameHub utilise, et
+     * seulement l'audio : on ne rouvre pas le micro sans que l'utilisateur l'ait demandé.
+     */
+    internal fun audioBlocks(appops: String): Set<String> = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS")
+        .filter { Regex("""^\s*$it: deny\b""", RegexOption.MULTILINE).containsMatchIn(appops) }.toSet()
+
     private fun wants(c: AppConfig, op: String) = when (op) {
         "PLAY_AUDIO" -> c.mute
         "TAKE_AUDIO_FOCUS" -> c.noAudioFocus
@@ -60,8 +68,8 @@ object Controller {
 
     /**
      * Applique la config. Réversible : GameHub ne touche à un réglage que s'il est activé, retient ce qu'il a
-     * modifié, et ne remet « par défaut » que ce qu'il avait lui-même modifié. Une appli sans réglage actif
-     * n'est jamais modifiée. À appeler hors du thread UI.
+     * modifié, et ne remet « par défaut » que ce qu'il avait lui-même modifié (y compris les blocages audio
+     * laissés par un ancien GameHub, voir [audioBlocks]). À appeler hors du thread UI.
      */
     @Synchronized
     fun apply(store: Store, c: AppConfig) {
@@ -69,7 +77,7 @@ object Controller {
         if (pkg.isEmpty() || !Shell.available()) return
         // Plusieurs éléments peuvent partager un paquet (liens → Brave) : un réglage reste actif si l'un d'eux le veut.
         val users = store.load().filter { it.target == pkg }.ifEmpty { listOf(c) }
-        val applied = store.appliedOps(pkg).toMutableSet()
+        val applied = (store.appliedOps(pkg) + audioBlocks(Shell.run("appops", "get", pkg))).toMutableSet()
         try {
             // Noté avant d'activer, effacé après avoir défait : si Shizuku s'arrête au milieu, on saura quoi défaire.
             for (name in OPS) {
@@ -94,7 +102,7 @@ object Controller {
     fun reset(store: Store, pkg: String) {
         if (pkg.isEmpty() || !Shell.available()) return
         if (store.hasAppliedRecord(pkg)) {
-            val applied = store.appliedOps(pkg)
+            val applied = store.appliedOps(pkg) + audioBlocks(Shell.run("appops", "get", pkg))
             OPS.filter { it in applied }.forEach { op(pkg, it, false) }
             if ("GAME" in applied) Shell.run("cmd", "game", "reset", pkg)
             if ("NET" in applied) setNetworkBlocked(pkg, false)
@@ -122,9 +130,11 @@ object Controller {
         val keys = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "TAKE_MEDIA_BUTTONS", "RECORD_AUDIO", "RUN_IN_BACKGROUND")
         val ops = Shell.run("appops", "get", pkg).lines().filter { l -> keys.any { l.contains(it) } }
             .joinToString("\n") { it.trim() }.ifEmpty { "Tout est par défaut (aucun réglage modifié)" }
+        // Lecteurs audio de l'appli (« u/pid:<uid>/ ») et mentions du paquet ; « AudioHardening » n'est qu'un historique.
+        val uid = uidOf(pkg)
         val audio = Shell.run("dumpsys", "audio").lines()
-            .filter { it.contains(pkg, ignoreCase = true) }
-            .take(12).joinToString("\n") { it.trim().take(150) }
+            .filter { (it.contains(pkg, ignoreCase = true) || uid != null && it.contains("u/pid:$uid/")) && "AudioHardening" !in it }
+            .takeLast(12).joinToString("\n") { it.trim().take(150) }
             .ifEmpty { "(rien sur cette appli dans l'état audio du système)" }
         return "$ops\n\nRéseau :\n${networkState(pkg)}\n\nÉtat audio du système :\n$audio"
     }
