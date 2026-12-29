@@ -324,6 +324,7 @@ fun SecureDialog(title: String, status: String?, running: Boolean, onStart: () -
 @Composable
 fun SettingsSheet(
     c: AppConfig,
+    shizukuReady: Boolean,
     onChange: (AppConfig) -> Unit,
     onPlay: () -> Unit,
     onStop: () -> Unit,
@@ -371,6 +372,22 @@ fun SettingsSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                )
+            }
+            if (!shizukuReady) Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "Shizuku n'est pas actif : tes changements sont enregistrés, mais pas appliqués. " +
+                        "Démarre Shizuku, puis lance l'appli avec « Jouer ».",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }
             HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)

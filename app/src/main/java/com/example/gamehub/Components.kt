@@ -339,16 +339,24 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
 
 @Composable
 fun ShizukuBadge(state: ShizukuState, onClick: () -> Unit) {
+    // Texte court pour tenir sur la même ligne que le titre ; l'icône et la couleur donnent l'état.
     val (label, bg, fg) = when (state) {
         ShizukuState.READY -> Triple("Shizuku actif", Color(0xFF153C32), Green)
-        ShizukuState.NO_PERMISSION -> Triple("À autoriser", Color(0xFF473323), Amber)
+        ShizukuState.NO_PERMISSION -> Triple("Shizuku à autoriser", Color(0xFF473323), Amber)
         ShizukuState.NOT_RUNNING -> Triple("Shizuku arrêté", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
     }
     Surface(onClick = onClick, color = bg, contentColor = fg, shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, fg.copy(alpha = 0.35f)), modifier = Modifier.padding(end = 12.dp)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(fg))
-            Spacer(Modifier.width(6.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge)
+            Icon(
+                when (state) {
+                    ShizukuState.READY -> Icons.Rounded.Check
+                    ShizukuState.NO_PERMISSION -> Icons.Rounded.PriorityHigh
+                    ShizukuState.NOT_RUNNING -> Icons.Rounded.Close
+                },
+                contentDescription = label, modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("Shizuku", style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
     }
 }
