@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
+import android.provider.Settings
 
 /** Applique la config d'une appli au système (nécessite Shizuku). */
 object Controller {
@@ -127,16 +130,40 @@ object Controller {
     /** État réel des AppOps qui nous concernent + ce que le système audio sait de l'appli. */
     fun diagnose(pkg: String): String {
         if (!Shell.available()) return "Shizuku non disponible"
-        val keys = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS", "TAKE_MEDIA_BUTTONS", "RECORD_AUDIO", "RUN_IN_BACKGROUND")
+        val keys = listOf("AUDIO", "TAKE_MEDIA_BUTTONS", "RUN_IN_BACKGROUND")
         val ops = Shell.run("appops", "get", pkg).lines().filter { l -> keys.any { l.contains(it) } }
             .joinToString("\n") { it.trim() }.ifEmpty { "Tout est par défaut (aucun réglage modifié)" }
         // Lecteurs audio de l'appli (« u/pid:<uid>/ ») et mentions du paquet ; « AudioHardening » n'est qu'un historique.
         val uid = uidOf(pkg)
         val audio = Shell.run("dumpsys", "audio").lines()
             .filter { (it.contains(pkg, ignoreCase = true) || uid != null && it.contains("u/pid:$uid/")) && "AudioHardening" !in it }
-            .takeLast(12).joinToString("\n") { it.trim().take(150) }
+            .takeLast(12).joinToString("\n") { it.trim().take(300) }
             .ifEmpty { "(rien sur cette appli dans l'état audio du système)" }
         return "$ops\n\nRéseau :\n${networkState(pkg)}\n\nÉtat audio du système :\n$audio"
+    }
+
+    /** Réglages du téléphone qui peuvent couper le son d'un jeu sans que GameHub y soit pour rien. */
+    fun phoneAudio(ctx: Context): String {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        val ringer = when (am.ringerMode) {
+            AudioManager.RINGER_MODE_SILENT -> "silencieux"
+            AudioManager.RINGER_MODE_VIBRATE -> "vibreur"
+            else -> "sonnerie"
+        }
+        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map {
+            when (it.type) {
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth"
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET -> "écouteurs filaires"
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "haut-parleur"
+                else -> null
+            }
+        }.filterNotNull().distinct()
+        val dnd = Settings.Global.getInt(ctx.contentResolver, "zen_mode", 0) != 0
+        return "Mode : $ringer\n" +
+            "Volume média : ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}/${am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}" +
+            (if (am.isStreamMute(AudioManager.STREAM_MUSIC)) " (coupé)" else "") + "\n" +
+            "Sorties : ${outputs.joinToString().ifEmpty { "?" }}\n" +
+            "Ne pas déranger : ${if (dnd) "oui" else "non"}"
     }
 
     /** Préparation avant lancement (hors thread UI). */

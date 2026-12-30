@@ -30,12 +30,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -119,6 +121,7 @@ fun HomeScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val clipboard = LocalClipboardManager.current
     val snackbar = remember { SnackbarHostState() }
     var sort by remember { mutableStateOf(store.sortMode) }
     var apps by remember { mutableStateOf(store.load().sortedFor(sort)) }
@@ -128,6 +131,7 @@ fun HomeScreen(
     var updateOpen by remember { mutableStateOf(false) }
     var showShizuku by remember { mutableStateOf(false) }
     var repairPicking by remember { mutableStateOf(false) }
+    var repairAsk by remember { mutableStateOf<Pair<String, String>?>(null) }  // paquet, nom
     var repairResult by remember { mutableStateOf<String?>(null) }
     val secure = viewModel<SecureRunner>()
     var linkEdit by remember { mutableStateOf<LinkDraft?>(null) }
@@ -230,6 +234,24 @@ fun HomeScreen(
             else -> scope.launch {
                 snackbar.showSnackbar("${c.label} retiré. Réglages remis par défaut au prochain démarrage de Shizuku.")
             }
+        }
+    }
+
+    /** Remet l'appli à zéro dans Android ET dans GameHub, sinon le prochain « Jouer » remettrait les blocages. */
+    fun repair(pkg: String, label: String) {
+        scope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    val phone = Controller.phoneAudio(ctx)
+                    val before = Controller.diagnose(pkg)
+                    store.load().filter { it.target == pkg }.forEach { store.save(it.withoutRestrictions()) }
+                    Controller.forceReset(store, pkg)
+                    Shell.run("am", "force-stop", pkg)
+                    "$label\n\nTéléphone :\n$phone\n\nAvant :\n$before\n\nAprès :\n${Controller.diagnose(pkg)}"
+                }
+                repairResult = text
+            } catch (_: ShellException) { snackbar.showSnackbar("Shizuku s'est interrompu : réparation incomplète") }
+            refresh()
         }
     }
 
@@ -501,6 +523,11 @@ fun HomeScreen(
                 editing = null
                 removeApp(c, withUndo = true)
             },
+            onRepair = {
+                editing = null
+                // Pour un lien, les réglages portent sur le navigateur.
+                repairAsk = c.target to if (c.isLink) "le navigateur de ${c.label}" else c.label
+            },
             onUninstall = { editing = null; uninstall(c) },
             onEditLink = { editing = null; linkEdit = LinkDraft(c, c.label, c.url) },
             onDismiss = { editing = null },
@@ -550,19 +577,22 @@ fun HomeScreen(
             onAddLink = {},
             onToggle = { app ->
                 repairPicking = false
-                scope.launch {
-                    try {
-                        val text = withContext(Dispatchers.IO) {
-                            val before = Controller.diagnose(app.pkg)
-                            Controller.forceReset(store, app.pkg)
-                            Shell.run("am", "force-stop", app.pkg)
-                            "${app.label}\n\nAvant :\n$before\n\nAprès :\n${Controller.diagnose(app.pkg)}"
-                        }
-                        repairResult = text
-                    } catch (_: ShellException) { snackbar.showSnackbar("Shizuku s'est interrompu : réparation incomplète") }
-                }
+                repairAsk = app.pkg to app.label
             },
             onDismiss = { repairPicking = false },
+        )
+    }
+
+    repairAsk?.let { (pkg, label) ->
+        AlertDialog(
+            onDismissRequest = { repairAsk = null },
+            title = { Text("Réparer $label ?") },
+            text = {
+                Text("L'appli va être fermée et tous ses réglages remis par défaut, y compris « Garder ma musique », " +
+                    "le micro et Internet. Tu pourras les réactiver ensuite.")
+            },
+            confirmButton = { TextButton(onClick = { repairAsk = null; repair(pkg, label) }) { Text("Réparer") } },
+            dismissButton = { TextButton(onClick = { repairAsk = null }) { Text("Annuler") } },
         )
     }
 
@@ -578,6 +608,7 @@ fun HomeScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { repairResult = null }) { Text("OK") } },
+            dismissButton = { TextButton(onClick = { clipboard.setText(AnnotatedString(text)) }) { Text("Copier") } },
         )
     }
 
