@@ -9,7 +9,10 @@ enum class ShizukuState { NOT_RUNNING, NO_PERMISSION, READY }
 
 /** Exécute des commandes shell via Shizuku (droits ADB). */
 object Shell {
-    fun state(): ShizukuState = try {
+    /** Tests : remplace Shizuku par un faux terminal. */
+    internal var fake: ((List<String>) -> String)? = null
+
+    fun state(): ShizukuState = if (fake != null) ShizukuState.READY else try {
         when {
             !Shizuku.pingBinder() -> ShizukuState.NOT_RUNNING
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> ShizukuState.READY
@@ -20,7 +23,7 @@ object Shell {
     fun available(): Boolean = state() == ShizukuState.READY
 
     /** Lève [ShellException] si Shizuku s'arrête pendant la commande. */
-    fun run(vararg cmd: String): String = try { exec(cmd) } catch (e: Exception) {
+    fun run(vararg cmd: String): String = try { fake?.invoke(cmd.toList()) ?: exec(cmd) } catch (e: Exception) {
         throw ShellException(e)
     }
 

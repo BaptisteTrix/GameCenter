@@ -11,8 +11,26 @@ import android.provider.Settings
 
 /** Applique la config d'une appli au système (nécessite Shizuku). */
 object Controller {
+    /**
+     * Pour débloquer, il faut « allow », la valeur d'origine de ces réglages. Surtout pas « default » : malgré son nom,
+     * c'est une valeur à part, qu'Android traite comme un refus pour le son et la priorité audio (appli muette).
+     */
     private fun op(pkg: String, op: String, deny: Boolean) =
-        Shell.run("appops", "set", pkg, op, if (deny) "deny" else "default")
+        Shell.run("appops", "set", pkg, op, if (deny) "deny" else "allow")
+
+    /**
+     * Répare les applis restées sur « default » (muettes) à cause des versions 0.5 et antérieures de GameHub, qu'elles
+     * soient encore dans la bibliothèque ou non. Renvoie les paquets réparés.
+     */
+    @Synchronized
+    fun healDefaults(): Set<String> {
+        if (!Shell.available()) return emptySet()
+        val healed = mutableSetOf<String>()
+        for (name in OPS) Shell.run("appops", "query-op", name, "default").lines().map { it.trim() }
+            .filter { it.matches(Regex("""[A-Za-z]\w*(\.\w+)+""")) }
+            .forEach { pkg -> op(pkg, name, false); healed += pkg }
+        return healed
+    }
 
     /** UID Android d'un paquet (pour la règle réseau de secours). */
     private fun uidOf(pkg: String): String? =
@@ -56,11 +74,11 @@ object Controller {
 
     /**
      * Blocages audio encore présents dans Android, lus dans la sortie de « appops get ». Sert à retrouver ceux d'un
-     * ancien GameHub, dont le suivi a disparu avec lui. Seulement « deny », la valeur que GameHub utilise, et
-     * seulement l'audio : on ne rouvre pas le micro sans que l'utilisateur l'ait demandé.
+     * ancien GameHub, dont le suivi a disparu avec lui. Seulement « deny » et « default », les valeurs que GameHub
+     * a utilisées, et seulement l'audio : on ne rouvre pas le micro sans que l'utilisateur l'ait demandé.
      */
     internal fun audioBlocks(appops: String): Set<String> = listOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS")
-        .filter { Regex("""^\s*$it: deny\b""", RegexOption.MULTILINE).containsMatchIn(appops) }.toSet()
+        .filter { Regex("""^\s*$it: (deny|default)\b""", RegexOption.MULTILINE).containsMatchIn(appops) }.toSet()
 
     private fun wants(c: AppConfig, op: String) = when (op) {
         "PLAY_AUDIO" -> c.mute

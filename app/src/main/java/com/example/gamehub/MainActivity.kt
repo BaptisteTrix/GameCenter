@@ -163,9 +163,18 @@ fun HomeScreen(
 
     // Suivi de l'état de Shizuku (démarrage / autorisation).
     LaunchedEffect(Unit) {
+        var healed = false
         while (pollShizuku) {
             shizuku = Shell.state()
             if (shizuku == ShizukuState.READY) try {
+                if (!healed) {
+                    val fixed = withContext(Dispatchers.IO) { Controller.healDefaults() }
+                    healed = true
+                    if (fixed.isNotEmpty()) scope.launch {
+                        snackbar.showSnackbar("Son rétabli pour ${fixed.size} appli${if (fixed.size > 1) "s" else ""}. " +
+                            "Ferme puis relance celles qui étaient muettes.", duration = SnackbarDuration.Long)
+                    }
+                }
                 withContext(Dispatchers.IO) { flushResets(store) }
             } catch (_: ShellException) {}  // Shizuku vient de s'arrêter : on réessaiera
             delay(2000)
