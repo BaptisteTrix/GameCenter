@@ -175,6 +175,7 @@ fun PickerDialog(
     var gamesOnly by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        SheetSystemBars()
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
                 TopAppBar(
@@ -197,14 +198,14 @@ fun PickerDialog(
                                 .background(MaterialTheme.colorScheme.secondaryContainer),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Link, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Icon(Icons.Rounded.Link, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                     },
-                    trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
+                    trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         .clip(LocalGameStyle.current.shape)
-                        .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.30f), LocalGameStyle.current.shape)
+                        .border(1.dp, LocalGameStyle.current.cardBorder, LocalGameStyle.current.shape)
                         .clickable(onClick = onAddLink),
                 )
                 SearchField(query, { query = it }, "Rechercher une appli", Modifier.padding(horizontal = 16.dp))
