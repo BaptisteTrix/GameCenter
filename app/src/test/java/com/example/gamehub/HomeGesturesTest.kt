@@ -242,6 +242,25 @@ class HomeGesturesTest {
         rule.onNodeWithText("Shizuku n'est pas actif", substring = true).assertExists()
     }
 
+    @Test fun repairButtonNeedsShizuku() {
+        openSettings("Charlie")
+        rule.onNodeWithText("Réparer cette appli").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test fun repairClearsRestrictionsButKeepsTheRest() {
+        val c = AppConfig("pkg.x", "X", mute = true, noAudioFocus = true, blockMic = true, restrictBackground = true,
+            dnd = true, gameMode = "battery", blockNet = true, addedAt = 42)
+        assertEquals(AppConfig("pkg.x", "X", noAudioFocus = false, dnd = true, addedAt = 42), c.withoutRestrictions())
+    }
+
+    @Test fun phoneAudioReportsSilentCauses() {
+        val am = ctx.getSystemService(android.media.AudioManager::class.java)
+        am.ringerMode = android.media.AudioManager.RINGER_MODE_VIBRATE
+        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0)
+        val report = Controller.phoneAudio(ctx)
+        assertTrue(report, "Mode : vibreur" in report && "Volume média : 0/" in report)
+    }
+
     @Test fun longPressDragReorders() {
         val from = rule.onNodeWithText("Alpha").fetchSemanticsNode().boundsInRoot.center
         val to = rule.onNodeWithText("Delta").fetchSemanticsNode().boundsInRoot.center

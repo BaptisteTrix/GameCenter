@@ -23,6 +23,9 @@ data class AppConfig(
     val addedAt: Long = 0,                // date d'ajout à GameHub (0 = inconnue, ajoutée avant la v0.3)
 ) {
     val isLink: Boolean get() = url.isNotEmpty()
+    /** Même élément, sans aucun réglage qui modifie Android (après une réparation). */
+    fun withoutRestrictions() = copy(mute = false, noAudioFocus = false, blockMic = false,
+        restrictBackground = false, gameMode = "standard", blockNet = false)
     /** Paquet sur lequel appliquer les réglages : le navigateur pour un lien. */
     val target: String get() = if (isLink) browser else pkg
 }

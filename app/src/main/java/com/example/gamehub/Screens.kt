@@ -330,6 +330,7 @@ fun SettingsSheet(
     onStop: () -> Unit,
     onRemove: () -> Unit,
     onUninstall: () -> Unit,
+    onRepair: () -> Unit,
     onEditLink: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -428,6 +429,22 @@ fun SettingsSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            )
+
+            SectionTitle("Dépannage")
+            OutlinedButton(
+                onClick = onRepair,
+                enabled = shizukuReady && c.target.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+            ) {
+                Icon(Icons.Rounded.Build, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Réparer cette appli")
+            }
+            Text(
+                if (shizukuReady) "Plus de son, micro ou Internet bloqué ? Remet tous les réglages de l'appli par défaut."
+                else "Démarre Shizuku pour pouvoir réparer.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
             )
 
             SectionTitle("Supprimer")
