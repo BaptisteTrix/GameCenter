@@ -233,7 +233,7 @@ class HomeGesturesTest {
             RUN_IN_BACKGROUND: deny
         """.trimIndent()
         assertEquals(setOf("PLAY_AUDIO", "TAKE_AUDIO_FOCUS"), Controller.audioBlocks(before))
-        assertEquals(emptySet<String>(), Controller.audioBlocks(before.replace("deny", "default")))
+        assertEquals(emptySet<String>(), Controller.audioBlocks(before.replace("deny", "allow")))
         assertEquals(emptySet<String>(), Controller.audioBlocks("No operations."))
     }
 
