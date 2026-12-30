@@ -2,6 +2,7 @@ package com.example.gamehub
 
 import android.content.Context
 import android.util.LruCache
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,17 +18,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,135 +42,46 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-// Une palette stable, indépendante du fond d'écran : toutes les surfaces partagent
-// la même identité GameHub, y compris les dialogues Material.
-private val Night = Color(0xFF090D19)
-private val Panel = Color(0xFF141C30)
-private val PanelHigh = Color(0xFF1C2740)
-private val Cyan = Color(0xFF70E8FF)
-private val Violet = Color(0xFFB8A2FF)
-private val Green = Color(0xFF68E9A5)
-private val Amber = Color(0xFFFFCB79)
-
-private val GamingColors = darkColorScheme(
-    primary = Cyan,
-    onPrimary = Color(0xFF003642),
-    primaryContainer = Color(0xFF153D50),
-    onPrimaryContainer = Color(0xFFBBF4FF),
-    secondary = Violet,
-    onSecondary = Color(0xFF30205C),
-    secondaryContainer = Color(0xFF35285D),
-    onSecondaryContainer = Color(0xFFE7DCFF),
-    tertiary = Green,
-    onTertiary = Color(0xFF003921),
-    tertiaryContainer = Color(0xFF153C32),
-    onTertiaryContainer = Color(0xFFA8F6CE),
-    background = Night,
-    onBackground = Color(0xFFF0F4FF),
-    surface = Panel,
-    onSurface = Color(0xFFF0F4FF),
-    surfaceVariant = PanelHigh,
-    onSurfaceVariant = Color(0xFFB1BDD4),
-    surfaceTint = Cyan,
-    outline = Color(0xFF75849E),
-    outlineVariant = Color(0xFF303E59),
-    error = Color(0xFFFFA2AD),
-    onError = Color(0xFF520E1D),
-    errorContainer = Color(0xFF532537),
-    onErrorContainer = Color(0xFFFFD8DF),
-    surfaceDim = Night,
-    surfaceBright = PanelHigh,
-    surfaceContainerLowest = Night,
-    surfaceContainerLow = Color(0xFF101728),
-    surfaceContainer = Panel,
-    surfaceContainerHigh = PanelHigh,
-    surfaceContainerHighest = Color(0xFF25304A),
-)
-
-private val GamingTypography = Typography().let { base ->
-    base.copy(
-        headlineLarge = base.headlineLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp),
-        headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
-        titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Bold),
-        titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        labelLarge = base.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-        labelMedium = base.labelMedium.copy(fontWeight = FontWeight.Medium),
-    )
-}
-
 @Composable
-fun GameHubTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = GamingColors,
-        typography = GamingTypography,
-        shapes = Shapes(
-            extraSmall = RoundedCornerShape(8.dp),
-            small = RoundedCornerShape(12.dp),
-            medium = RoundedCornerShape(16.dp),
-            large = RoundedCornerShape(22.dp),
-            extraLarge = RoundedCornerShape(28.dp),
-        ),
-        content = content,
-    )
-}
-
-/** Fond d'accueil dessiné localement, sans image ni chargement réseau. */
-fun Modifier.arenaBackdrop(): Modifier = drawBehind {
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(Night, Color(0xFF151630), Night),
-            endY = size.height.coerceAtLeast(1f),
-        ),
-    )
-    val step = 32.dp.toPx()
-    var x = 0f
-    while (x < size.width) {
-        drawLine(Color(0xFF8F9FCC).copy(alpha = 0.045f), Offset(x, 0f), Offset(x, size.height))
-        x += step
-    }
-    var y = 0f
-    while (y < size.height) {
-        drawLine(Color(0xFF8F9FCC).copy(alpha = 0.045f), Offset(0f, y), Offset(size.width, y))
-        y += step
-    }
-}
-
-@Composable
-fun LibraryOverview(apps: List<AppConfig>, onUpdate: () -> Unit) {
+fun LibraryOverview(apps: List<AppConfig>, onUpdate: () -> Unit, onTheme: () -> Unit) {
     val links = apps.count { it.isLink }
     val installed = apps.size - links
     val summary = buildList {
         add("$installed " + if (installed == 1) "application" else "applications")
         if (links > 0) add("$links " + if (links == 1) "lien web" else "liens web")
     }.joinToString("  •  ")
-    val shape = RoundedCornerShape(22.dp)
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(Color(0xFF20344C), Color(0xFF292043), Panel)))
-            .border(1.dp, Brush.linearGradient(listOf(Cyan.copy(alpha = 0.55f), Violet.copy(alpha = 0.28f))), shape)
-            .padding(18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("Ma bibliothèque", style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(4.dp))
-            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-            TextButton(onClick = onUpdate, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)) {
-                Icon(Icons.Rounded.SystemUpdate, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Mettre à jour")
+    val s = LocalGameStyle.current
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().heroCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(48.dp).clip(RoundedCornerShape(s.corner * 0.7f)).background(c.primary.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.GridView, null, Modifier.size(28.dp), tint = c.primary) }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(caps("Ma bibliothèque"), style = MaterialTheme.typography.titleLarge,
+                    color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
             }
         }
-        Box(
-            Modifier.size(60.dp).clip(RoundedCornerShape(20.dp))
-                .background(Cyan.copy(alpha = 0.10f))
-                .border(1.dp, Cyan.copy(alpha = 0.35f), RoundedCornerShape(20.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.SportsEsports, null, Modifier.size(34.dp), tint = Cyan)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            val update: @Composable RowScope.() -> Unit = {
+                Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(caps("Mettre à jour"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val outline = ButtonDefaults.outlinedButtonColors(contentColor = c.primary)
+            val border = BorderStroke(1.dp, if (s.filledUpdate) s.cardBorder else s.heroBorder)
+            if (s.filledUpdate) Button(onUpdate, Modifier.weight(1f), shape = s.control, contentPadding = padding, content = update)
+            else OutlinedButton(onUpdate, Modifier.weight(1f), shape = s.control, border = border, colors = outline,
+                contentPadding = padding, content = update)
+            OutlinedButton(onTheme, shape = s.control, border = border, colors = outline, contentPadding = padding) {
+                Icon(Icons.Rounded.Palette, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(caps("Thème"), maxLines = 1)
+            }
         }
     }
 }
@@ -179,6 +93,8 @@ fun LibraryOverview(apps: List<AppConfig>, onUpdate: () -> Unit) {
 @Composable
 fun SplashOverlay(onFinished: () -> Unit) {
     val c = MaterialTheme.colorScheme
+    // Un thème « à plat » : ni halo, ni dégradé.
+    val flat = LocalGameStyle.current.uppercase
     val logo = remember { Animatable(0f) }
     val title = remember { Animatable(0f) }
     val overlay = remember { Animatable(1f) }
@@ -200,7 +116,7 @@ fun SplashOverlay(onFinished: () -> Unit) {
     Box(
         Modifier.fillMaxSize().graphicsLayer { alpha = overlay.value }
             .background(c.background)
-            .background(Brush.radialGradient(listOf(c.primary.copy(alpha = 0.35f), Color.Transparent)))
+            .background(Brush.radialGradient(listOf(c.primary.copy(alpha = if (flat) 0f else 0.35f), Color.Transparent)))
             // Absorbe les touches pendant l'animation.
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } },
         contentAlignment = Alignment.Center,
@@ -211,7 +127,7 @@ fun SplashOverlay(onFinished: () -> Unit) {
                     Modifier.size(150.dp)
                        .graphicsLayer { scaleX = halo * logo.value; scaleY = halo * logo.value; alpha = 0.55f }
                         .background(
-                            Brush.radialGradient(listOf(c.secondary.copy(alpha = 0.7f), Color.Transparent)),
+                            Brush.radialGradient(listOf(c.secondary.copy(alpha = if (flat) 0f else 0.7f), Color.Transparent)),
                             CircleShape,
                         )
                 )
@@ -227,18 +143,18 @@ fun SplashOverlay(onFinished: () -> Unit) {
                             rotationZ = (1f - logo.value) * -40f
                             alpha = logo.value.coerceIn(0f, 1f)
                         }
-                        .background(Brush.linearGradient(listOf(c.primary, c.tertiary)), CircleShape),
+                        .background(if (flat) SolidColor(c.primary) else Brush.linearGradient(listOf(c.primary, c.tertiary)), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.SportsEsports, null, Modifier.size(58.dp), tint = Color.White)
+                    Icon(Icons.Rounded.SportsEsports, null, Modifier.size(58.dp), tint = c.onPrimary)
                 }
             }
             Spacer(Modifier.height(20.dp))
             Text(
-                "GameHub",
+                caps("GameHub"),
                 style = MaterialTheme.typography.displaySmall.copy(
-                    fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp,
-                    brush = Brush.horizontalGradient(listOf(c.primary, c.secondary)),
+                    fontWeight = FontWeight.Bold, letterSpacing = 2.sp,
+                    brush = if (flat) SolidColor(c.primary) else Brush.horizontalGradient(listOf(c.primary, c.secondary)),
                 ),
                 modifier = Modifier.graphicsLayer {
                     alpha = title.value
@@ -288,15 +204,17 @@ fun AppIcon(pkg: String, size: Dp, modifier: Modifier = Modifier) {
 /** Icône d'un lien : initiale sur fond coloré + petite icône du navigateur. */
 @Composable
 fun LinkIcon(c: AppConfig, size: Dp, modifier: Modifier = Modifier) {
+    val arcade = LocalGameStyle.current.decor == Decor.ARCADE
     Box(
         modifier.size(size).clip(RoundedCornerShape(size / 4))
-            .background(Brush.linearGradient(listOf(Color(0xFF253963), Color(0xFF674AA0)))),
+            .background(if (arcade) Brush.linearGradient(listOf(Color(0xFF253963), Color(0xFF674AA0)))
+                else SolidColor(MaterialTheme.colorScheme.primaryContainer)),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             c.label.firstOrNull()?.uppercase() ?: "?",
             style = if (size >= 48.dp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium,
-            color = Color(0xFFF0F4FF),
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
         )
         if (c.browser.isNotEmpty()) AppIcon(
             c.browser, size * 0.36f,
@@ -317,8 +235,8 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
         value = value,
         onValueChange = onChange,
         modifier = modifier.fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
-        placeholder = { Text(placeholder) },
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, LocalGameStyle.current.control),
+        placeholder = { Text(caps(placeholder), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
         trailingIcon = {
             if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) {
@@ -326,7 +244,7 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
             }
         },
         singleLine = true,
-        shape = RoundedCornerShape(16.dp),
+        shape = LocalGameStyle.current.control,
         colors = TextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -340,12 +258,13 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
 @Composable
 fun ShizukuBadge(state: ShizukuState, onClick: () -> Unit) {
     // Texte court pour tenir sur la même ligne que le titre ; l'icône et la couleur donnent l'état.
+    val s = LocalGameStyle.current
     val (label, bg, fg) = when (state) {
-        ShizukuState.READY -> Triple("Shizuku actif", Color(0xFF153C32), Green)
-        ShizukuState.NO_PERMISSION -> Triple("Shizuku à autoriser", Color(0xFF473323), Amber)
+        ShizukuState.READY -> Triple("Shizuku actif", s.readyBg, s.readyFg)
+        ShizukuState.NO_PERMISSION -> Triple("Shizuku à autoriser", s.warnBg, s.warnFg)
         ShizukuState.NOT_RUNNING -> Triple("Shizuku arrêté", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
     }
-    Surface(onClick = onClick, color = bg, contentColor = fg, shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, fg.copy(alpha = 0.35f)), modifier = Modifier.padding(end = 12.dp)) {
+    Surface(onClick = onClick, color = bg, contentColor = fg, shape = s.pill, border = BorderStroke(1.dp, if (s.uppercase) fg else fg.copy(alpha = 0.35f)), modifier = Modifier.padding(end = 12.dp)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 when (state) {
@@ -356,7 +275,7 @@ fun ShizukuBadge(state: ShizukuState, onClick: () -> Unit) {
                 contentDescription = label, modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(4.dp))
-            Text("Shizuku", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(caps("Shizuku"), style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
     }
 }
@@ -366,6 +285,7 @@ fun ShizukuBadge(state: ShizukuState, onClick: () -> Unit) {
 @Composable
 fun ShizukuSheet(state: ShizukuState, onAuthorize: () -> Unit, onOpenShizuku: () -> Unit, onRepair: () -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        SheetSystemBars()
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
             Text(
                 when (state) {
@@ -397,10 +317,10 @@ fun ShizukuSheet(state: ShizukuState, onAuthorize: () -> Unit, onOpenShizuku: ()
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = onRepair) { Text("Réparer une appli") }
+                    GameOutlinedButton(onClick = onRepair) { Text("Réparer une appli") }
                 }
-                ShizukuState.NO_PERMISSION -> Button(onClick = onAuthorize) { Text("Autoriser") }
-                ShizukuState.NOT_RUNNING -> Button(onClick = onOpenShizuku) { Text("Ouvrir Shizuku") }
+                ShizukuState.NO_PERMISSION -> GameButton(onClick = onAuthorize) { Text("Autoriser") }
+                ShizukuState.NOT_RUNNING -> GameButton(onClick = onOpenShizuku) { Text("Ouvrir Shizuku") }
             }
         }
     }
@@ -411,16 +331,15 @@ fun LauncherIcon(
     c: AppConfig, pressed: Boolean, modifier: Modifier = Modifier, enterIndex: Int = -1,
     selecting: Boolean = false, selected: Boolean = false,
 ) {
-    val scale by animateFloatAsState(if (pressed) 0.93f else 1f, label = "press")
+    val scale by animateFloatAsState(if (pressed) 0.93f else 1f, LocalGameStyle.current.motion, label = "press")
+    val motion = LocalGameStyle.current.motion
     val enter = remember { Animatable(if (enterIndex >= 0) 0f else 1f) }
     LaunchedEffect(Unit) {
         if (enterIndex >= 0) {
             delay(450L + enterIndex.coerceAtMost(20) * 45L)
-            enter.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 260f))
+            enter.animateTo(1f, motion)
         }
     }
-    val accent = if (c.isLink) Violet else Cyan
-    val shape = RoundedCornerShape(16.dp)
     Column(
         modifier
             .graphicsLayer {
@@ -430,21 +349,13 @@ fun LauncherIcon(
                 alpha = e.coerceIn(0f, 1f)
                 translationY = (1f - e) * 36f
             }
-            .clip(shape)
-            .background(Brush.verticalGradient(listOf(
-                if (selected || pressed) Color(0xFF243E55) else PanelHigh,
-                Panel,
-            )))
-            .border(
-                1.dp,
-                Brush.verticalGradient(listOf(accent.copy(alpha = if (selected || pressed) 0.85f else 0.26f), Color(0xFF303E59))),
-                shape,
-            )
+            .gameCard(active = selected || pressed, link = c.isLink)
             .padding(top = 12.dp, bottom = 10.dp, start = 6.dp, end = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.fillMaxWidth().height(62.dp), contentAlignment = Alignment.Center) {
-            ItemIcon(c, 54.dp)
+        val iconSize = LocalGameStyle.current.iconSize
+        Box(Modifier.width(iconSize + 14.dp).height(iconSize + 8.dp), contentAlignment = Alignment.Center) {
+            ItemIcon(c, iconSize)
             if (selecting) Surface(
                 shape = CircleShape,
                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -476,12 +387,13 @@ fun LauncherIcon(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            c.label,
+            caps(c.label),
             style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            minLines = 2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            modifier = Modifier.heightIn(min = 32.dp),
         )
     }
 }
@@ -494,19 +406,21 @@ fun SectionTitle(text: String) {
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Box(Modifier.size(width = 3.dp, height = 16.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
-        Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Text(caps(text), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
     }
 }
 
 @Composable
 fun SettingRow(icon: ImageVector, title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+    val s = LocalGameStyle.current
+    val c = MaterialTheme.colorScheme
+    val shape = s.shape
     ListItem(
         headlineContent = { Text(title, fontWeight = FontWeight.SemiBold) },
         supportingContent = { Text(subtitle) },
         leadingContent = {
             Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                Modifier.size(40.dp).clip(RoundedCornerShape(s.corner * 0.75f))
                     .background(if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center,
             ) {
@@ -514,11 +428,11 @@ fun SettingRow(icon: ImageVector, title: String, subtitle: String, checked: Bool
             }
         },
         trailingContent = { Switch(checked = checked, onCheckedChange = null) },
-        colors = ListItemDefaults.colors(containerColor = if (checked) Color(0xFF1A2C40) else MaterialTheme.colorScheme.surfaceContainerHigh),
+        colors = ListItemDefaults.colors(containerColor = if (checked) c.primary.copy(alpha = 0.10f).compositeOver(c.surfaceContainer) else MaterialTheme.colorScheme.surfaceContainerHigh),
         modifier = Modifier
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .clip(shape)
-            .border(1.dp, if (checked) Cyan.copy(alpha = 0.28f) else MaterialTheme.colorScheme.outlineVariant, shape)
+            .border(1.dp, if (checked) c.primary.copy(alpha = if (s.uppercase) 1f else 0.45f) else s.cardBorder, shape)
             .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
     )
 }
@@ -532,12 +446,10 @@ fun EmptyState(modifier: Modifier = Modifier) {
         val bob = rememberInfiniteTransition(label = "bob")
         val dy by bob.animateFloat(-8f, 8f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "dy")
         Box(
-            Modifier.size(104.dp).graphicsLayer { translationY = dy }.clip(RoundedCornerShape(32.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF243E55), Color(0xFF372758))))
-                .border(1.dp, Cyan.copy(alpha = 0.35f), RoundedCornerShape(32.dp)),
+            Modifier.size(104.dp).graphicsLayer { translationY = dy }.heroCard(),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.SportsEsports, contentDescription = null, modifier = Modifier.size(60.dp), tint = Cyan)
+            Icon(Icons.Rounded.SportsEsports, contentDescription = null, modifier = Modifier.size(60.dp), tint = MaterialTheme.colorScheme.primary)
         }
         Spacer(Modifier.height(16.dp))
         Text("Aucune appli pour l'instant", style = MaterialTheme.typography.titleMedium)
@@ -556,12 +468,19 @@ fun EmptyState(modifier: Modifier = Modifier) {
 fun SortMenu(current: SortMode, onSelect: (SortMode) -> Unit, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        AssistChip(
+        OutlinedButton(
             onClick = { open = true },
-            label = { Text("Trier : ${current.label}") },
-            leadingIcon = { Icon(Icons.Rounded.Sort, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp)) },
-        )
+            modifier = Modifier.height(56.dp).semantics { stateDescription = current.label },
+            shape = LocalGameStyle.current.control,
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow, contentColor = MaterialTheme.colorScheme.onSurface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            contentPadding = PaddingValues(horizontal = 14.dp),
+        ) {
+            Icon(Icons.Rounded.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(caps("Trier"), maxLines = 1)
+        }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             SortMode.entries.forEach { m ->
                 DropdownMenuItem(

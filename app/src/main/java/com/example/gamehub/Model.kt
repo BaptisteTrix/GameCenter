@@ -87,6 +87,10 @@ class Store(ctx: Context) {
 
     fun saveOrder(pkgs: List<String>) = orderSp.edit().putString("order", pkgs.joinToString(",")).apply()
 
+    var theme: GameTheme
+        get() = GameTheme.entries.firstOrNull { it.name == orderSp.getString("theme", null) } ?: GameTheme.ARCADE
+        set(t) = orderSp.edit().putString("theme", t.name).apply()
+
     var sortMode: SortMode
         get() = SortMode.entries.firstOrNull { it.name == orderSp.getString("sort", null) } ?: SortMode.CUSTOM
         set(m) = orderSp.edit().putString("sort", m.name).apply()

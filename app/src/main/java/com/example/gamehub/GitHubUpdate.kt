@@ -201,7 +201,7 @@ fun UpdateDialog(onDismiss: () -> Unit) {
             val available = release
             when {
                 busy -> Unit
-                file != null -> Button(onClick = {
+                file != null -> GameButton(onClick = {
                     try {
                         if (!ctx.packageManager.canRequestPackageInstalls()) {
                             status = "Autorise GameHub à installer des applications dans les réglages Android, puis reviens ici et appuie sur Installer."
@@ -216,7 +216,7 @@ fun UpdateDialog(onDismiss: () -> Unit) {
                         status = e.message ?: "Impossible d'ouvrir l'installateur Android."
                     }
                 }) { Text("Installer") }
-                available != null -> Button(onClick = {
+                available != null -> GameButton(onClick = {
                     busy = true
                     status = "Téléchargement depuis GitHub…"
                     scope.launch {
