@@ -9,12 +9,11 @@ import androidx.activity.compose.setContent
 import androidx.compose.material.icons.rounded.*
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -24,10 +23,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.LibraryAddCheck
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.AnnotatedString
@@ -38,6 +41,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -62,17 +66,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        )
+        enableEdgeToEdge()  // la couleur des icônes système suit le thème (voir GameHubTheme)
         val store = Store(this)
         if (savedInstanceState == null) shared = parseShare(intent)
         setContent {
-            GameHubTheme {
+            var theme by remember { mutableStateOf(store.theme) }
+            GameHubTheme(theme) {
                 var splash by rememberSaveable { mutableStateOf(true) }
                 Box(Modifier.fillMaxSize()) {
-                    HomeScreen(store, sharedLink = shared, onSharedConsumed = { shared = null })
+                    HomeScreen(store, sharedLink = shared, onSharedConsumed = { shared = null },
+                        theme = theme, onTheme = { store.theme = it; theme = it })
                     if (splash) SplashOverlay(onFinished = { splash = false })
                 }
             }
@@ -117,6 +120,8 @@ fun HomeScreen(
     pollShizuku: Boolean = true,
     sharedLink: LinkDraft? = null,
     onSharedConsumed: () -> Unit = {},
+    theme: GameTheme = GameTheme.ARCADE,
+    onTheme: (GameTheme) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -128,6 +133,7 @@ fun HomeScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
+    var themeOpen by remember { mutableStateOf(false) }
     var updateOpen by remember { mutableStateOf(false) }
     var showShizuku by remember { mutableStateOf(false) }
     var repairPicking by remember { mutableStateOf(false) }
@@ -284,6 +290,9 @@ fun HomeScreen(
     }
 
     val shown = apps.filter { query.isBlank() || it.label.contains(query, ignoreCase = true) }
+    val style = LocalGameStyle.current
+    val arcade = style.decor == Decor.ARCADE
+    val headerLine = MaterialTheme.colorScheme.outlineVariant
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
@@ -292,14 +301,23 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(if (selecting) "${selected.size} sélectionnée${if (selected.size > 1) "s" else ""}" else "GameHub",
-                        fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // L'icône du thème n'apparaît que s'il reste de la place à côté des boutons.
+                        val roomy = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale >= 380
+                        if (roomy && !selecting) style.headerIcon?.let {
+                            Icon(it, contentDescription = null, modifier = Modifier.size(26.dp))
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(if (selecting) "${selected.size} sélectionnée${if (selected.size > 1) "s" else ""}" else caps("GameHub"),
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    actionIconContentColor = MaterialTheme.colorScheme.primary,
+                    scrolledContainerColor = if (arcade) MaterialTheme.colorScheme.surfaceContainerLow
+                        else MaterialTheme.colorScheme.background,
+                    titleContentColor = style.titleColor,
+                    actionIconContentColor = style.headerAction,
                 ),
                 actions = {
                     if (selecting) {
@@ -311,15 +329,20 @@ fun HomeScreen(
                         }
                     } else {
                         IconButton(onClick = { selecting = true; selected = emptySet() }) {
-                            Icon(Icons.Rounded.Checklist, contentDescription = "Sélectionner plusieurs")
+                            Icon(if (arcade) Icons.Rounded.Checklist else Icons.Outlined.LibraryAddCheck, contentDescription = "Sélectionner plusieurs")
                         }
                         IconButton(onClick = { secure.open() }) {
-                            Icon(Icons.Rounded.Shield, contentDescription = "Appliquer et sécuriser")
+                            Icon(if (arcade) Icons.Rounded.Shield else Icons.Outlined.Shield, contentDescription = "Appliquer et sécuriser")
                         }
                         ShizukuBadge(shizuku, onClick = { showShizuku = true })
                     }
                 },
                 scrollBehavior = scrollBehavior,
+                modifier = if (!style.headerLine) Modifier else Modifier.drawWithContent {
+                    drawContent()
+                    val y = size.height - 0.5.dp.toPx()
+                    drawLine(headerLine, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                },
             )
         },
         bottomBar = {
@@ -332,11 +355,11 @@ fun HomeScreen(
                     Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Button(onClick = { bulk(netOnly = false) }, enabled = sel.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                    GameButton(onClick = { bulk(netOnly = false) }, enabled = sel.isNotEmpty(), modifier = Modifier.weight(1f)) {
                         Icon(if (allMuted) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp)); Text(if (allMuted) "Remettre le son" else "Couper le son")
                     }
-                    Button(onClick = { bulk(netOnly = true) }, enabled = netSel.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                    GameButton(onClick = { bulk(netOnly = true) }, enabled = netSel.isNotEmpty(), modifier = Modifier.weight(1f)) {
                         Icon(if (allNet) Icons.Rounded.Wifi else Icons.Rounded.WifiOff, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp)); Text(if (allNet) "Rétablir Internet" else "Couper Internet")
                     }
@@ -346,18 +369,21 @@ fun HomeScreen(
         floatingActionButton = {
             if (!selecting) ExtendedFloatingActionButton(
                 onClick = { picking = true },
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("Ajouter") },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = RoundedCornerShape(18.dp),
+                icon = { Icon(Icons.Rounded.Add, contentDescription = "Ajouter") },
+                text = { Text(caps("Ajouter")) },
+                containerColor = style.fab,
+                contentColor = style.onFab,
+                shape = style.fabShape,
+                modifier = style.fabBorder?.let { Modifier.border(1.5.dp, it, style.fabShape) } ?: Modifier,
+                elevation = if (style.fabBorder != null) FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)
+                    else FloatingActionButtonDefaults.elevation(),
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
         LazyVerticalGrid(
             state = gridState,
-            columns = GridCells.Adaptive(80.dp),
+            columns = GridCells.Adaptive(style.cellMin),
             contentPadding = PaddingValues(
                 start = 14.dp, end = 14.dp,
                 top = pad.calculateTopPadding() + 12.dp,
@@ -366,7 +392,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
-                .arenaBackdrop()
+                .gameBackdrop()
                 .onGloballyPositioned { gridOrigin = it.positionInRoot() }
                 .pointerInput(Unit) {
                 // Tout est géré ici, en passe Initial (avant le défilement de la grille) :
@@ -459,14 +485,14 @@ fun HomeScreen(
             },
         ) {
             item(key = "__overview", span = full) {
-                LibraryOverview(apps, onUpdate = { updateOpen = true })
+                LibraryOverview(apps, onUpdate = { updateOpen = true }, onTheme = { themeOpen = true })
             }
             if (apps.isNotEmpty()) {
                 item(key = "__search", span = full) {
-                    SearchField(query, { query = it }, "Rechercher dans mes applis")
-                }
-                item(key = "__sort", span = full) {
-                    Box(Modifier.fillMaxWidth()) { SortMenu(sort, ::changeSort) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SearchField(query, { query = it }, "Rechercher un jeu…", Modifier.weight(1f))
+                        SortMenu(sort, ::changeSort)
+                    }
                 }
                 item(key = "__hint", span = full) {
                     Text(
@@ -620,6 +646,8 @@ fun HomeScreen(
             dismissButton = { TextButton(onClick = { clipboard.setText(AnnotatedString(text)) }) { Text("Copier") } },
         )
     }
+
+    if (themeOpen) ThemeSheet(theme, onSelect = onTheme, onDismiss = { themeOpen = false })
 
     if (updateOpen) UpdateDialog(onDismiss = { updateOpen = false })
 

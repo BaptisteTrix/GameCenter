@@ -193,7 +193,7 @@ fun PickerDialog(
                     supportingContent = { Text("Un site ou un jeu en ligne, ouvert dans Brave") },
                     leadingContent = {
                         Box(
-                            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
+                            Modifier.size(44.dp).clip(LocalGameStyle.current.shape)
                                 .background(MaterialTheme.colorScheme.secondaryContainer),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -203,8 +203,8 @@ fun PickerDialog(
                     trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.30f), RoundedCornerShape(16.dp))
+                        .clip(LocalGameStyle.current.shape)
+                        .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.30f), LocalGameStyle.current.shape)
                         .clickable(onClick = onAddLink),
                 )
                 SearchField(query, { query = it }, "Rechercher une appli", Modifier.padding(horizontal = 16.dp))
@@ -225,7 +225,7 @@ fun PickerDialog(
                             onClick = { onAddAll(missing) },
                             enabled = missing.isNotEmpty(),
                             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = LocalGameStyle.current.shape,
                         ) {
                             Icon(Icons.Rounded.DoneAll, null, Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
@@ -262,12 +262,12 @@ fun PickerDialog(
                                     containerColor = if (isAdded) MaterialTheme.colorScheme.primaryContainer
                                         else MaterialTheme.colorScheme.surfaceContainerLow,
                                 ),
-                                modifier = Modifier.clip(RoundedCornerShape(14.dp))
+                                modifier = Modifier.clip(LocalGameStyle.current.shape)
                                     .border(
                                         1.dp,
                                         if (isAdded) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                                         else MaterialTheme.colorScheme.outlineVariant,
-                                        RoundedCornerShape(14.dp),
+                                        LocalGameStyle.current.shape,
                                     )
                                     .clickable { onToggle(app) },
                             )
@@ -339,33 +339,30 @@ fun SettingsSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) {
+        SheetSystemBars()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF20344C), Color(0xFF292043))))
-                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
-                    .padding(16.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).heroCard().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ItemIcon(c, 60.dp)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(c.label, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(caps(c.label), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(if (c.isLink) c.url else c.pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Row(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onPlay, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
-                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Jouer")
+                GameButton(onClick = onPlay, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(caps("Jouer"))
                 }
-                OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
-                    Icon(Icons.Rounded.Stop, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Arrêter")
+                GameOutlinedButton(onClick = onStop, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Stop, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(caps("Arrêter"))
                 }
             }
             if (c.isLink) {
-                OutlinedButton(onClick = onEditLink, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
+                GameOutlinedButton(onClick = onEditLink, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
                     Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Modifier le lien")
                 }
                 Text(
@@ -377,7 +374,7 @@ fun SettingsSheet(
             }
             if (!shizukuReady) Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(LocalGameStyle.current.shape)
                     .background(MaterialTheme.colorScheme.errorContainer)
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -420,7 +417,7 @@ fun SettingsSheet(
                     SegmentedButton(
                         selected = c.gameMode == key,
                         onClick = { onChange(c.copy(gameMode = key)) },
-                        shape = SegmentedButtonDefaults.itemShape(i, modes.size),
+                        shape = SegmentedButtonDefaults.itemShape(i, modes.size, LocalGameStyle.current.control),
                     ) { Text(label) }
                 }
             }
@@ -432,9 +429,10 @@ fun SettingsSheet(
             )
 
             SectionTitle("Dépannage")
-            OutlinedButton(
+            GameOutlinedButton(
                 onClick = onRepair,
                 enabled = shizukuReady && c.target.isNotEmpty(),
+                danger = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
             ) {
                 Icon(Icons.Rounded.Build, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Réparer cette appli")
@@ -448,8 +446,9 @@ fun SettingsSheet(
             )
 
             SectionTitle("Supprimer")
-            OutlinedButton(
+            GameOutlinedButton(
                 onClick = onRemove,
+                danger = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
             ) {
                 Icon(Icons.Rounded.RemoveCircleOutline, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Retirer de la bibliothèque")
@@ -458,7 +457,7 @@ fun SettingsSheet(
             if (!c.isLink) {
                 val ctx = LocalContext.current
                 val canUninstall = remember(c.pkg) { Controller.canUninstall(ctx, c.pkg) }
-                Button(
+                GameButton(
                     onClick = onUninstall,
                     enabled = canUninstall,
                     colors = ButtonDefaults.buttonColors(

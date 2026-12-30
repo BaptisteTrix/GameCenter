@@ -166,7 +166,7 @@ class HomeGesturesTest {
     }
 
     private fun sortBy(mode: SortMode) {
-        rule.onNodeWithText("Trier :", substring = true).performClick()
+        rule.onNodeWithText("Trier").performClick()
         rule.waitForIdle()
         rule.onNodeWithText(mode.label).performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
